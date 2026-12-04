@@ -60,10 +60,10 @@
     border: 1px solid var(--bs-border-color) !important;
 }
 
-/* Контрастный текст для всех элементов карточек */
+/* Контрастный текст для всех элементов карточек (не перекрашивая бейджи и иконки статусов) */
 .card-body p, 
 .card-body div,
-.card-body span,
+.card-body span:not(.badge):not(.login-method-badge):not(.account-order-badge):not(.account-pw-state):not(.editor-section-icon):not(.text-danger):not(.text-muted):not(.text-success):not(.text-warning):not(.text-primary),
 .collapse .card-body {
     color: var(--bs-body-color) !important;
 }
@@ -463,10 +463,10 @@ pre.additional-info-content {
     color: #212529 !important;
   }
   
-  .card-header {
-    background-color: #f8f9fa !important;
+  .card-header:not(.live-preview-header) {
+    background-color: #f8f9fa;
     border-bottom-color: #dee2e6 !important;
-    color: #212529 !important;
+    color: #212529;
   }
   
   .card-body {
@@ -620,87 +620,461 @@ pre.additional-info-content {
     background-color: #dc3545 !important;
     color: #ffffff !important;
   }
-  
-  .btn-sm {
-    background-color: #6c757d !important;
-    border-color: #6c757d !important;
-    color: #ffffff !important;
-  }
-  
-  .gap-2 {
-    gap: 0.5rem !important;
-  }
-  
-  .d-flex {
-    display: flex !important;
-  }
-  
-  .justify-content-between {
-    justify-content: space-between !important;
-  }
-  
-  .justify-content-center {
-    justify-content: center !important;
-  }
-  
-  .align-items-center {
-    align-items: center !important;
-  }
-  
-  .position-relative {
-    position: relative !important;
-  }
-  
-  .shadow-sm {
-    box-shadow: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.075) !important;
-  }
-  
-  .text-center {
-    text-align: center !important;
-  }
-  
-  .pt-2 {
-    padding-top: 0.5rem !important;
-  }
-  
-  .px-4 {
-    padding-left: 1.5rem !important;
-    padding-right: 1.5rem !important;
-  }
-  
-  .btn-lg {
-    background-color: #0d6efd !important;
-    border-color: #0d6efd !important;
-    color: #ffffff !important;
-  }
-  
-  .d-grid {
-    display: grid !important;
-  }
-  
-  .d-sm-flex {
-    display: flex !important;
-  }
-  
-  .justify-content-sm-center {
-    justify-content: center !important;
-  }
-  
-  .me-2 {
-    margin-right: 0.5rem !important;
-  }
-  
-  .mt-3 {
-    margin-top: 1rem !important;
-  }
-  
-  .mb-4 {
-    margin-bottom: 1.5rem !important;
-  }
-  
+
   .card-footer {
     background-color: #f8f9fa !important;
     border-top-color: #dee2e6 !important;
     color: #212529 !important;
   }
+}
+
+/* ==========================================================================
+   Redesigned Service Editor & Multi-Account UI (Light & Dark Themes)
+   ========================================================================== */
+
+.service-editor-page {
+    padding-bottom: 5.5rem !important;
+}
+
+.service-back-link {
+    font-size: 0.875rem;
+    text-decoration: none;
+    color: var(--bs-link-color);
+    font-weight: 500;
+}
+
+.service-back-link:hover {
+    text-decoration: underline;
+    color: var(--bs-link-hover-color);
+}
+
+.editor-nav-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.35rem 0.75rem;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 500;
+    text-decoration: none;
+    color: var(--bs-body-color);
+    background: var(--bs-tertiary-bg);
+    border: 1px solid var(--bs-border-color);
+    transition: all 0.2s ease;
+}
+
+.editor-nav-pill:hover,
+.editor-nav-pill.active {
+    background: rgba(var(--bs-primary-rgb), 0.14);
+    border-color: var(--bs-primary);
+    color: var(--bs-primary);
+}
+
+.editor-section-card {
+    border: 1px solid var(--bs-border-color);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+}
+
+.editor-section-header {
+    padding: 0.9rem 1.2rem;
+    background: rgba(var(--bs-primary-rgb), 0.05) !important;
+    border-bottom: 1px solid var(--bs-border-color) !important;
+}
+
+.editor-section-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(var(--bs-primary-rgb), 0.14);
+    color: var(--bs-primary) !important;
+    font-size: 1rem;
+    flex-shrink: 0;
+}
+
+.editor-section-card .card-body {
+    padding: 1.25rem !important;
+}
+
+.editor-section-accounts {
+    border-color: rgba(var(--bs-primary-rgb), 0.4) !important;
+}
+
+/* Account cards inside editor */
+.account-editor-card {
+    border: 1px solid var(--bs-border-color);
+    border-radius: 12px;
+    background: var(--bs-body-bg);
+    overflow: hidden;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.account-editor-card.is-primary {
+    border-color: var(--bs-primary);
+    box-shadow: 0 0 0 1px rgba(var(--bs-primary-rgb), 0.25);
+}
+
+.account-editor-card-header {
+    padding: 0.65rem 1rem;
+    background: rgba(128, 128, 128, 0.06);
+    border-bottom: 1px solid var(--bs-border-color);
+}
+
+.account-editor-card.is-primary .account-editor-card-header {
+    background: rgba(var(--bs-primary-rgb), 0.1);
+}
+
+.account-editor-card-body {
+    padding: 1rem;
+}
+
+.account-order-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 26px;
+    height: 24px;
+    padding: 0 0.45rem;
+    border-radius: 6px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    background: rgba(128, 128, 128, 0.16);
+    color: var(--bs-body-color) !important;
+}
+
+.account-editor-card.is-primary .account-order-badge {
+    background: var(--bs-primary);
+    color: #ffffff !important;
+}
+
+.account-primary-badge {
+    background: rgba(var(--bs-primary-rgb), 0.16) !important;
+    color: var(--bs-primary) !important;
+    border: 1px solid rgba(var(--bs-primary-rgb), 0.35);
+    font-weight: 600;
+}
+
+.account-pw-state {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    background: rgba(25, 135, 84, 0.14);
+    color: #198754 !important;
+}
+
+[data-bs-theme="dark"] .account-pw-state {
+    color: #4ade80 !important;
+}
+
+.account-pw-state.pw-cleared {
+    background: rgba(220, 53, 69, 0.14);
+    color: #dc3545 !important;
+}
+
+[data-bs-theme="dark"] .account-pw-state.pw-cleared {
+    color: #f87171 !important;
+}
+
+.add-account-dashed-btn {
+    border-style: dashed !important;
+    border-width: 1.5px !important;
+    padding: 0.65rem 1rem;
+    font-weight: 500;
+}
+
+.accounts-empty-state {
+    border: 1.5px dashed var(--bs-border-color);
+    border-radius: 12px;
+}
+
+.yearly-cost-pill {
+    font-weight: 600;
+    font-size: 0.78rem;
+}
+
+/* Color swatches */
+.color-swatch-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    padding: 0;
+    cursor: pointer;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.color-swatch-btn:hover {
+    transform: scale(1.12);
+}
+
+.color-swatch-btn.active {
+    border-color: #ffffff;
+    box-shadow: 0 0 0 2px var(--bs-primary);
+}
+
+/* Sticky sidebar & live preview */
+.editor-sidebar-sticky {
+    position: sticky;
+    top: 1rem;
+}
+
+.live-preview-card {
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid var(--bs-border-color);
+}
+
+.live-preview-header,
+.live-preview-header *,
+.card-carousel-card > .card-header,
+.card-carousel-card > .card-header h5,
+.card-carousel-card > .card-header small {
+    color: #ffffff !important;
+}
+
+.card-carousel-card > .card-header .badge.bg-light,
+.live-preview-header .preview-type-badge {
+    color: #212529 !important;
+    background-color: rgba(255, 255, 255, 0.92) !important;
+    max-width: 130px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.preview-icon-wrap {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.18);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.preview-icon-img {
+    width: 32px;
+    height: 32px;
+    object-fit: contain;
+    border-radius: 6px;
+}
+
+.preview-account-row {
+    padding: 0.5rem 0.65rem;
+    border-radius: 8px;
+    border: 1px solid var(--bs-border-color);
+    background: var(--bs-body-bg);
+}
+
+.preview-account-row.is-primary {
+    border-color: rgba(var(--bs-primary-rgb), 0.55);
+}
+
+.preview-method-pill {
+    font-size: 0.7rem;
+    font-weight: 500;
+    background: rgba(var(--bs-primary-rgb), 0.14) !important;
+    color: var(--bs-primary) !important;
+    max-width: 130px;
+}
+
+.editor-meta-card {
+    border-radius: 14px;
+    border: 1px solid var(--bs-border-color);
+}
+
+.editor-security-note {
+    padding: 0.55rem 0.75rem;
+    border-radius: 8px;
+    background: rgba(var(--bs-primary-rgb), 0.08);
+    color: var(--bs-body-color);
+    font-size: 0.8rem;
+}
+
+/* Sticky save action bar */
+.sticky-save-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1030;
+    padding: 0.75rem 0;
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border-top: 1px solid var(--bs-border-color);
+    box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.08);
+}
+
+[data-bs-theme="dark"] .sticky-save-bar {
+    background: rgba(20, 34, 48, 0.94);
+    box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.35);
+}
+
+/* ==========================================================================
+   Multi-Account & Login Method Badges on Service Cards
+   ========================================================================== */
+
+.card-login-summary {
+    padding: 0.55rem 0.75rem;
+    border-radius: 10px;
+    background: rgba(128, 128, 128, 0.06);
+    border: 1px solid var(--bs-border-color);
+}
+
+.accounts-count-pill {
+    background: rgba(var(--bs-primary-rgb), 0.16) !important;
+    color: var(--bs-primary) !important;
+    font-weight: 600;
+    font-size: 0.72rem;
+}
+
+.login-method-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.22rem 0.6rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    border: 1px solid transparent;
+    line-height: 1.3;
+}
+
+.login-method-badge-sm {
+    padding: 0.15rem 0.5rem;
+    font-size: 0.7rem;
+}
+
+.login-method-badge.method-password {
+    background: rgba(var(--bs-primary-rgb), 0.14);
+    border-color: rgba(var(--bs-primary-rgb), 0.3);
+    color: var(--bs-primary) !important;
+}
+
+.login-method-badge.method-google {
+    background: rgba(66, 133, 244, 0.14);
+    border-color: rgba(66, 133, 244, 0.32);
+    color: #2563eb !important;
+}
+[data-bs-theme="dark"] .login-method-badge.method-google { color: #60a5fa !important; }
+
+.login-method-badge.method-apple {
+    background: rgba(100, 116, 139, 0.16);
+    border-color: rgba(100, 116, 139, 0.32);
+    color: var(--bs-body-color) !important;
+}
+
+.login-method-badge.method-github {
+    background: rgba(139, 92, 246, 0.14);
+    border-color: rgba(139, 92, 246, 0.32);
+    color: #7c3aed !important;
+}
+[data-bs-theme="dark"] .login-method-badge.method-github { color: #a78bfa !important; }
+
+.login-method-badge.method-microsoft {
+    background: rgba(14, 165, 233, 0.14);
+    border-color: rgba(14, 165, 233, 0.32);
+    color: #0284c7 !important;
+}
+[data-bs-theme="dark"] .login-method-badge.method-microsoft { color: #38bdf8 !important; }
+
+.login-method-badge.method-sso {
+    background: rgba(245, 158, 11, 0.14);
+    border-color: rgba(245, 158, 11, 0.34);
+    color: #b45309 !important;
+}
+[data-bs-theme="dark"] .login-method-badge.method-sso { color: #fbbf24 !important; }
+
+.login-method-badge.method-passkey {
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(16, 185, 129, 0.34);
+    color: #059669 !important;
+}
+[data-bs-theme="dark"] .login-method-badge.method-passkey { color: #34d399 !important; }
+
+.login-method-badge.method-magic {
+    background: rgba(236, 72, 153, 0.14);
+    border-color: rgba(236, 72, 153, 0.32);
+    color: #db2777 !important;
+}
+[data-bs-theme="dark"] .login-method-badge.method-magic { color: #f472b6 !important; }
+
+.login-method-badge.method-api {
+    background: rgba(239, 68, 68, 0.13);
+    border-color: rgba(239, 68, 68, 0.3);
+    color: #dc2626 !important;
+}
+[data-bs-theme="dark"] .login-method-badge.method-api { color: #f87171 !important; }
+
+.login-method-badge.method-service,
+.login-method-badge.method-other {
+    background: rgba(108, 117, 125, 0.14);
+    border-color: rgba(108, 117, 125, 0.3);
+    color: var(--bs-body-color) !important;
+}
+
+.login-method-badge span,
+.login-method-badge i {
+    color: inherit !important;
+}
+
+.account-filter-pill {
+    border: 1px solid var(--bs-border-color);
+    background: var(--bs-tertiary-bg);
+    color: var(--bs-body-color);
+    border-radius: 999px;
+    padding: 0.18rem 0.6rem;
+    font-size: 0.74rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.account-filter-pill:hover {
+    border-color: var(--bs-primary);
+}
+
+.account-filter-pill.active {
+    background: var(--bs-primary);
+    border-color: var(--bs-primary);
+    color: #ffffff !important;
+}
+
+.account-card-item {
+    padding: 0.65rem 0.75rem;
+    border-radius: 10px;
+    border: 1px solid var(--bs-border-color);
+    background: rgba(128, 128, 128, 0.04);
+}
+
+.account-card-item.is-primary {
+    border-color: rgba(var(--bs-primary-rgb), 0.45);
+    background: rgba(var(--bs-primary-rgb), 0.05);
+}
+
+.account-field-value {
+    font-size: 0.8rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    padding: 0.15rem 0.45rem;
+    border-radius: 5px;
+    background: var(--bs-tertiary-bg);
+    border: 1px solid var(--bs-border-color);
+    max-width: 175px;
+}
+
+.account-secret-value.is-revealed {
+    border-color: var(--bs-primary);
+    background: rgba(var(--bs-primary-rgb), 0.1);
+}
+
+.btn-xs {
+    padding: 0.12rem 0.38rem;
+    font-size: 0.75rem;
+    line-height: 1.3;
+    border-radius: 5px;
 }

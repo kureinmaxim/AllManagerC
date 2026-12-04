@@ -1,4 +1,5 @@
 {% set card_header_style = 'style="background: linear-gradient(135deg, ' ~ (server.gradient_color or '#667eea') ~ ', ' ~ (server.gradient_color2 or '#4a5ab2') ~ '); color: white;"' %}
+{% set service_accounts = get_service_accounts(server) %}
 <div class="card-header"
      {{ card_header_style|safe }}>
     <div class="d-flex align-items-center justify-content-between">
@@ -45,15 +46,15 @@
             <small class="text-muted">{{ _("Статус") }}</small>
             <div>
                 {% set status_color = {
-                    'active': 'success', 
-                    'inactive': 'secondary', 
+                    'active': 'success',
+                    'inactive': 'secondary',
                     'trial': 'info',
-                    'expired': 'danger', 
+                    'expired': 'danger',
                     'cancelled': 'warning'
                 }.get(server.status, 'secondary') %}
                 <span class="badge bg-{{ status_color }}">
                     {% if server.status == 'active' %}{{ _("Активен") }}
-                    {% elif server.status == 'inactive' %}{{ _("Неактивен") }}  
+                    {% elif server.status == 'inactive' %}{{ _("Неактивен") }}
                     {% elif server.status == 'trial' %}{{ _("Пробная версия") }}
                     {% elif server.status == 'expired' %}{{ _("Истёк") }}
                     {% elif server.status == 'cancelled' %}{{ _("Отменён") }}
@@ -90,11 +91,11 @@
                     {% if url_found.value %}
                         <a href="{{ url_found.value|e }}" target="_blank" title="{{ url_found.value|e }}">
                             {{ display_text }}
-                    </a>
-                {% else %}
+                        </a>
+                    {% else %}
                         {{ feature_clean }}
                     {% endif %}
-                    </div>
+                </div>
             {% endfor %}
         </div>
     </div>
@@ -103,9 +104,9 @@
     {% if server.login_url %}
     <div class="row g-2 mb-3">
         <div class="col-12">
-            <a href="{{ server.login_url }}" target="_blank" 
+            <a href="{{ server.login_url }}" target="_blank"
                class="btn btn-sm btn-outline-primary w-100"
-               data-bs-toggle="tooltip" 
+               data-bs-toggle="tooltip"
                data-bs-placement="top"
                title="{{ _("Войти в сервис для использования") }}">
                 <i class="bi bi-box-arrow-up-right"></i> {{ _("Войти в сервис") }}
@@ -114,86 +115,124 @@
     </div>
     {% endif %}
 
-    <div class="oauth-buttons mb-3">
-        <small class="text-muted d-block mb-2">{{ _("Предпочитаемый способ входа:") }}</small>
-        {% set selected_oauth = get_selected_oauth_method(server) %}
-        {% if selected_oauth %}
-        <a href="javascript:void(0)" 
-           class="btn-oauth {{ selected_oauth.class }}" 
-           title="{{ _("OAuth авторизация") }}" 
-           data-bs-toggle="tooltip"
-           data-bs-placement="top"
-           onclick="return false;">
-            {{ selected_oauth.icon }} {{ selected_oauth.name }}
-        </a>
-        {% endif %}
+    {% if service_accounts %}
+    {% set seen_methods = namespace(labels=[]) %}
+    <div class="card-login-summary mb-3">
+        <div class="d-flex justify-content-between align-items-center mb-1">
+            <small class="text-muted">{{ _("Способы входа:") }}</small>
+            {% if service_accounts|length > 1 %}
+            <span class="badge accounts-count-pill">
+                <i class="bi bi-people me-1"></i>{{ service_accounts|length }}
+            </span>
+            {% endif %}
+        </div>
+        <div class="d-flex flex-wrap gap-1">
+            {% for acc in service_accounts %}
+                {% if acc.method_info and acc.method_info.label not in seen_methods.labels %}
+                    {% do seen_methods.labels.append(acc.method_info.label) %}
+                    <span class="login-method-badge {{ acc.method_info.badge }}">
+                        <i class="bi {{ acc.method_info.icon }}"></i>
+                        <span>{{ acc.method_info.label }}</span>
+                    </span>
+                {% endif %}
+            {% endfor %}
+            {% if not seen_methods.labels %}
+                <span class="login-method-badge method-other">
+                    <i class="bi bi-person-check"></i>
+                    <span>{{ _("Учётные данные сохранены") }}</span>
+                </span>
+            {% endif %}
+        </div>
     </div>
+    {% endif %}
 
     <div class="accordion accordion-flush" id="accordion-{{ server.id }}">
-        {% if server.credentials or server.credentials_list %}
+        {% if service_accounts %}
         <div class="accordion-item">
             <h2 class="accordion-header">
                 <button class="accordion-button collapsed py-2" type="button" data-bs-toggle="collapse" data-bs-target="#collapse-credentials-{{ server.id }}">
-                    <i class="bi bi-key me-2"></i>{{ _("Учетные данные") }}
+                    <i class="bi bi-key me-2"></i>{{ _("Аккаунты и вход") }}
+                    <span class="badge rounded-pill text-bg-secondary ms-2">{{ service_accounts|length }}</span>
                 </button>
             </h2>
             <div id="collapse-credentials-{{ server.id }}" class="accordion-collapse collapse" data-bs-parent="#accordion-{{ server.id }}">
-                <div class="accordion-body py-2">
-                {% if selected_oauth %}
-                <div class="alert alert-info mb-2 py-2 px-3 small" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
-                    <i class="bi bi-shield-check me-2"></i>
-                    <strong>OAuth:</strong> {{ selected_oauth.name }} {{ _("— используйте email ниже.") }}
-                </div>
-                {% endif %}
-                {% if server.credentials and server.credentials.username_decrypted %}
-                <div class="d-flex justify-content-between align-items-center mb-2">
-                    <small>{{ _("Email для входа:") }}</small>
-                    <div class="input-group input-group-sm w-auto">
-                        <span class="form-control form-control-sm text-truncate">{{ server.credentials.username_decrypted }}</span>
-                        <button class="btn btn-outline-secondary" type="button" data-bs-toggle="tooltip" data-bs-placement="top" title="{{ _("Скопировать email") }}" data-copy-text='{{ server.credentials.username_decrypted|tojson }}'><i class="bi bi-clipboard"></i></button>
+                <div class="accordion-body py-2 px-1 accounts-panel">
+                    {% if service_accounts|length > 1 %}
+                    <div class="account-switcher-pills d-flex flex-wrap gap-1 mb-2" role="tablist">
+                        <button type="button" class="account-filter-pill active" data-filter="all">
+                            {{ _("Все") }} ({{ service_accounts|length }})
+                        </button>
+                        {% for acc in service_accounts %}
+                        <button type="button" class="account-filter-pill" data-filter="{{ loop.index0 }}">
+                            {% if acc.is_primary %}<i class="bi bi-star-fill me-1"></i>{% endif %}
+                            {{ acc.label or (_("Основной") if acc.is_primary else (_("Аккаунт") ~ ' ' ~ loop.index)) }}
+                        </button>
+                        {% endfor %}
                     </div>
-                </div>
-                {% endif %}
-                {% if not selected_oauth and server.credentials and server.credentials.password_decrypted %}
-                <div class="d-flex justify-content-between align-items-center mb-2">
-                    <small>{{ _("Пароль:") }}</small>
-                    <div class="input-group input-group-sm w-auto">
-                        <span class="form-control form-control-sm text-truncate">••••••••</span>
-                        <button class="btn btn-outline-secondary" type="button" data-bs-toggle="tooltip" data-bs-placement="top" title="{{ _("Скопировать пароль") }}" data-copy-text='{{ server.credentials.password_decrypted|tojson }}'><i class="bi bi-clipboard"></i></button>
-                    </div>
-                </div>
-                {% endif %}
+                    {% endif %}
 
-
-                {% if server.credentials and server.credentials.additional_info_decrypted %}
-                <pre class="additional-info-content mt-1">{{ server.credentials.additional_info_decrypted }}</pre>
-                {% endif %}
-                {% if server.credentials_list and server.credentials_list|length > 0 %}
-                <div class="mt-3">
-                    <small class="text-muted d-block mb-2">{{ _("Дополнительные аккаунты:") }}</small>
-                    <div class="list-group list-group-flush">
-                        {% for cred in server.credentials_list %}
-                        <div class="list-group-item px-0">
-                            <div class="d-flex justify-content-between align-items-center">
-                                <div class="small text-truncate" style="max-width: 70%;">
-                                    <i class="bi bi-person me-2"></i>{{ cred.username_decrypted or '—' }}
-                                </div>
-                                <div class="btn-group btn-group-sm credential-actions" role="group" style="position: relative;">
-                                    {% if cred.username_decrypted %}
-                                    <button class="btn btn-outline-secondary" data-bs-toggle="tooltip" title="{{ _("Скопировать email") }}" data-copy-text='{{ cred.username_decrypted|tojson }}'><i class="bi bi-clipboard"></i></button>
+                    <div class="d-flex flex-column gap-2">
+                        {% for acc in service_accounts %}
+                        <div class="account-card-item{% if acc.is_primary %} is-primary{% endif %}" data-account-idx="{{ loop.index0 }}">
+                            <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+                                <div class="d-flex align-items-center gap-1 min-w-0">
+                                    {% if acc.is_primary %}
+                                    <i class="bi bi-star-fill text-warning small" title="{{ _("Основной аккаунт") }}"></i>
+                                    {% else %}
+                                    <i class="bi bi-person text-muted small"></i>
                                     {% endif %}
-                                    {% if cred.password_decrypted %}
-                                    <button class="btn btn-outline-secondary toggle-password-btn" type="button" data-password='{{ cred.password_decrypted|tojson }}' title="{{ _("Показать пароль") }}"><i class="bi bi-eye"></i></button>
-                                    <button class="btn btn-outline-secondary" data-bs-toggle="tooltip" title="{{ _("Скопировать пароль") }}" data-copy-text='{{ cred.password_decrypted|tojson }}'><i class="bi bi-clipboard"></i></button>
-                                    {% endif %}
+                                    <strong class="small text-truncate">
+                                        {{ acc.label or (_("Основной аккаунт") if acc.is_primary else (_("Аккаунт") ~ ' ' ~ loop.index)) }}
+                                    </strong>
                                 </div>
+                                {% if acc.method_info %}
+                                <span class="login-method-badge login-method-badge-sm {{ acc.method_info.badge }}">
+                                    <i class="bi {{ acc.method_info.icon }}"></i>
+                                    <span>{{ acc.method_info.label }}</span>
+                                </span>
+                                {% endif %}
                             </div>
 
+                            {% if acc.username %}
+                            <div class="account-field-row d-flex justify-content-between align-items-center gap-2 mb-1">
+                                <small class="text-muted flex-shrink-0">{{ _("Логин:") }}</small>
+                                <div class="d-flex align-items-center gap-1 min-w-0">
+                                    <span class="account-field-value text-truncate" title="{{ acc.username }}">{{ acc.username }}</span>
+                                    <button class="btn btn-outline-secondary btn-xs" type="button" data-bs-toggle="tooltip" data-bs-placement="top" title="{{ _("Скопировать email") }}" data-copy-text='{{ acc.username|tojson }}'>
+                                        <i class="bi bi-clipboard"></i>
+                                    </button>
+                                </div>
+                            </div>
+                            {% endif %}
+
+                            {% if acc.password %}
+                            <div class="account-field-row d-flex justify-content-between align-items-center gap-2 mb-1">
+                                <small class="text-muted flex-shrink-0">{{ _("Пароль:") }}</small>
+                                <div class="d-flex align-items-center gap-1 min-w-0">
+                                    <span class="account-field-value account-secret-value text-truncate" data-masked="••••••••" data-secret='{{ acc.password|tojson }}'>••••••••</span>
+                                    <button class="btn btn-outline-secondary btn-xs toggle-inline-password-btn" type="button" title="{{ _("Показать пароль") }}" data-show-title="{{ _("Показать пароль") }}" data-hide-title="{{ _("Скрыть пароль") }}">
+                                        <i class="bi bi-eye"></i>
+                                    </button>
+                                    <button class="btn btn-outline-secondary btn-xs" type="button" data-bs-toggle="tooltip" data-bs-placement="top" title="{{ _("Скопировать пароль") }}" data-copy-text='{{ acc.password|tojson }}'>
+                                        <i class="bi bi-clipboard"></i>
+                                    </button>
+                                </div>
+                            </div>
+                            {% endif %}
+
+                            {% if acc.additional_info %}
+                            <div class="account-extra-note mt-2 pt-2 border-top">
+                                <div class="d-flex justify-content-between align-items-start gap-2">
+                                    <pre class="additional-info-content flex-grow-1">{{ acc.additional_info }}</pre>
+                                    <button class="btn btn-outline-secondary btn-xs flex-shrink-0" type="button" data-bs-toggle="tooltip" data-bs-placement="top" title="{{ _("Скопировать заметку") }}" data-copy-text='{{ acc.additional_info|tojson }}'>
+                                        <i class="bi bi-clipboard"></i>
+                                    </button>
+                                </div>
+                            </div>
+                            {% endif %}
                         </div>
                         {% endfor %}
                     </div>
-                </div>
-                {% endif %}
                 </div>
             </div>
         </div>
@@ -247,4 +286,4 @@
         </div>
         {% endif %}
     </div>
-</div> 
+</div>

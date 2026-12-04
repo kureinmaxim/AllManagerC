@@ -268,28 +268,46 @@ document.addEventListener('DOMContentLoaded', function() {
     }
   });
 
-  // Показать/скрыть пароль для доп. аккаунтов
+  // Переключатель аккаунтов внутри карточки
   document.addEventListener('click', function(e) {
-    const btn = e.target.closest('.toggle-password-btn');
-    if (!btn) return;
-    let val = btn.getAttribute('data-password');
-    try { val = JSON.parse(val); } catch (_) {}
-    if (!val) return;
-    // Временно показать пароль во всплывающем тултипе
-    const prevTitle = btn.getAttribute('data-bs-original-title') || btn.getAttribute('title') || '';
-    const instance = bootstrap.Tooltip.getOrCreateInstance(btn, { container: 'body', boundary: 'viewport', placement: 'top', offset: [0, 4], popperConfig: { strategy: 'fixed' } });
-    btn.setAttribute('data-bs-original-title', val);
-    if (typeof instance.setContent === 'function') {
-      instance.setContent({ '.tooltip-inner': val });
+    const pill = e.target.closest('.account-filter-pill');
+    if (pill) {
+      const panel = pill.closest('.accounts-panel');
+      if (!panel) return;
+      const target = pill.getAttribute('data-filter');
+      panel.querySelectorAll('.account-filter-pill').forEach(p => p.classList.toggle('active', p === pill));
+      panel.querySelectorAll('.account-card-item').forEach(item => {
+        const show = target === 'all' || item.getAttribute('data-account-idx') === target;
+        item.classList.toggle('d-none', !show);
+      });
+      return;
     }
-    try { instance.show(); } catch(_) {}
-    setTimeout(() => {
-      btn.setAttribute('data-bs-original-title', prevTitle);
-      if (typeof instance.setContent === 'function') {
-        instance.setContent({ '.tooltip-inner': prevTitle || '' });
+
+    // Показать/скрыть пароль прямо в строке аккаунта
+    const toggleBtn = e.target.closest('.toggle-inline-password-btn');
+    if (toggleBtn) {
+      const row = toggleBtn.closest('.account-field-row');
+      const valueEl = row ? row.querySelector('.account-secret-value') : null;
+      if (!valueEl) return;
+      const isShown = valueEl.getAttribute('data-revealed') === '1';
+      const icon = toggleBtn.querySelector('i');
+      if (isShown) {
+        valueEl.textContent = valueEl.getAttribute('data-masked') || '••••••••';
+        valueEl.setAttribute('data-revealed', '0');
+        valueEl.classList.remove('is-revealed');
+        if (icon) icon.className = 'bi bi-eye';
+        toggleBtn.title = toggleBtn.getAttribute('data-show-title') || '';
+      } else {
+        let secret = valueEl.getAttribute('data-secret') || '';
+        try { secret = JSON.parse(secret); } catch (_) {}
+        valueEl.textContent = secret;
+        valueEl.setAttribute('data-revealed', '1');
+        valueEl.classList.add('is-revealed');
+        if (icon) icon.className = 'bi bi-eye-slash';
+        toggleBtn.title = toggleBtn.getAttribute('data-hide-title') || '';
       }
-      try { instance.hide(); } catch(_) {}
-    }, 1200);
+      return;
+    }
   });
 });
 </script>

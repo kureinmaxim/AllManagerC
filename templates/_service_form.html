@@ -1,0 +1,1003 @@
+{% set is_edit = (form_mode == 'edit') %}
+{% set svc = service if is_edit else {} %}
+{% set sub = svc.subscription if is_edit and svc.subscription else {} %}
+{% set cab = svc.personal_cabinet if is_edit and svc.personal_cabinet else {} %}
+{% set form_action = url_for('edit_service', service_id=svc.id) if is_edit else url_for('add_service') %}
+{% set cancel_url = url_for('index', highlight_id=svc.id) if is_edit else url_for('index') %}
+{% set initial_color = svc.gradient_color if is_edit and svc.gradient_color else '#667eea' %}
+{% set initial_accounts = accounts if accounts else [{
+    'source': 'new',
+    'is_primary': True,
+    'label': '',
+    'login_method': 'password',
+    'login_method_custom': '',
+    'username': '',
+    'password': '',
+    'has_password': False,
+    'additional_info': ''
+}] %}
+{% set color_presets = ['#667eea', '#008060', '#0ea5e9', '#8b5cf6', '#ec4899', '#f59e0b', '#ef4444', '#334155'] %}
+
+<div class="container service-editor-page mt-3">
+    <div class="service-editor-header d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+        <div>
+            <a href="{{ cancel_url }}" class="service-back-link d-inline-flex align-items-center gap-1 mb-1">
+                <i class="bi bi-arrow-left"></i>
+                <span>{{ _("К списку сервисов") }}</span>
+            </a>
+            <h1 class="h3 mb-0 d-flex align-items-center gap-2">
+                {% if is_edit %}
+                    <i class="bi bi-pencil-square text-primary"></i>
+                    <span>{{ _("Редактировать:") }} <span id="page-title-name">{{ svc.name }}</span></span>
+                {% else %}
+                    <i class="bi bi-plus-circle text-primary"></i>
+                    <span>{{ _("Добавить новый AI-сервис") }}</span>
+                {% endif %}
+            </h1>
+        </div>
+        <nav class="editor-section-nav d-flex flex-wrap gap-2" aria-label="{{ _("Разделы формы") }}">
+            <a class="editor-nav-pill" href="#section-basic"><i class="bi bi-info-circle me-1"></i>{{ _("Основное") }}</a>
+            <a class="editor-nav-pill active" href="#section-accounts"><i class="bi bi-people me-1"></i>{{ _("Аккаунты и вход") }}</a>
+            <a class="editor-nav-pill" href="#section-subscription"><i class="bi bi-credit-card me-1"></i>{{ _("Подписка") }}</a>
+            <a class="editor-nav-pill" href="#section-appearance"><i class="bi bi-palette me-1"></i>{{ _("Оформление") }}</a>
+        </nav>
+    </div>
+
+    <form action="{{ form_action }}" method="post" enctype="multipart/form-data" id="service-editor-form">
+        <input type="hidden" name="account_form_mode" value="unified">
+        <input type="hidden" name="account_primary_index" id="account_primary_index" value="0">
+
+        <div class="row g-4 align-items-start">
+            <!-- Левая колонка: структурированные секции -->
+            <div class="col-lg-8">
+
+                <!-- 1. Основная информация -->
+                <section class="card editor-section-card mb-4" id="section-basic">
+                    <div class="card-header editor-section-header">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="editor-section-icon"><i class="bi bi-grid-1x2"></i></span>
+                            <div>
+                                <h2 class="h6 mb-0">{{ _("Основная информация") }}</h2>
+                                <small class="text-muted">{{ _("Название, тип сервиса и ссылки для быстрого перехода") }}</small>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label for="name" class="form-label">{{ _("Название сервиса") }} <span class="text-danger">*</span></label>
+                                <input type="text" class="form-control" id="name" name="name" value="{{ svc.name if is_edit else '' }}" required placeholder="{{ _("Например, ChatGPT Plus") }}">
+                            </div>
+                            <div class="col-md-6">
+                                <label for="provider" class="form-label">{{ _("Провайдер") }}</label>
+                                <input type="text" class="form-control" id="provider" name="provider" value="{{ svc.provider if is_edit else '' }}" placeholder="{{ _("Например, OpenAI") }}">
+                            </div>
+                            <div class="col-md-6">
+                                <label for="service_type" class="form-label">{{ _("Тип сервиса") }} <span class="text-danger">*</span></label>
+                                {% set current_type = svc.service_type if is_edit else '' %}
+                                {% set schema_types = schema.service_types if schema and schema.service_types else [
+                                    'AI Development Tool', 'AI Writing Assistant', 'AI Image Generator',
+                                    'AI Video Generator', 'Media Platform', 'Professional Network',
+                                    'Cloud Service', 'Productivity Tool'
+                                ] %}
+                                <select class="form-select" id="service_type" name="service_type" required>
+                                    {% if not is_edit %}
+                                        <option value="">{{ _("Выберите тип") }}</option>
+                                    {% endif %}
+                                    {% for service_type in schema_types %}
+                                        <option value="{{ service_type }}" {% if current_type == service_type %}selected{% endif %}>{{ service_type }}</option>
+                                    {% endfor %}
+                                    {% if is_edit and current_type and current_type not in schema_types %}
+                                        <option value="{{ current_type }}" selected>{{ current_type }}</option>
+                                    {% endif %}
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="status" class="form-label">{{ _("Статус") }}</label>
+                                {% set current_status = svc.status if is_edit and svc.status else 'active' %}
+                                <select class="form-select" id="status" name="status">
+                                    <option value="active" {% if current_status == 'active' %}selected{% endif %}>{{ _("Активен") }}</option>
+                                    <option value="inactive" {% if current_status == 'inactive' %}selected{% endif %}>{{ _("Неактивен") }}</option>
+                                    <option value="trial" {% if current_status == 'trial' %}selected{% endif %}>{{ _("Пробная версия") }}</option>
+                                    <option value="expired" {% if current_status == 'expired' %}selected{% endif %}>{{ _("Истёк") }}</option>
+                                    <option value="cancelled" {% if current_status == 'cancelled' %}selected{% endif %}>{{ _("Отменён") }}</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="login_url" class="form-label">{{ _("URL для входа") }}</label>
+                                <div class="input-group">
+                                    <span class="input-group-text"><i class="bi bi-box-arrow-in-right"></i></span>
+                                    <input type="url" class="form-control" id="login_url" name="login_url" value="{{ svc.login_url if is_edit and svc.login_url else '' }}" placeholder="https://chatgpt.com/login">
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="dashboard_url" class="form-label">{{ _("URL панели управления") }}</label>
+                                <div class="input-group">
+                                    <span class="input-group-text"><i class="bi bi-speedometer2"></i></span>
+                                    <input type="url" class="form-control" id="dashboard_url" name="dashboard_url" value="{{ cab.dashboard_url if cab.dashboard_url else '' }}" placeholder="https://platform.openai.com/dashboard">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 2. Аккаунты и способы входа -->
+                <section class="card editor-section-card editor-section-accounts mb-4" id="section-accounts">
+                    <div class="card-header editor-section-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="editor-section-icon"><i class="bi bi-person-badge"></i></span>
+                            <div>
+                                <h2 class="h6 mb-0 d-flex align-items-center gap-2">
+                                    <span>{{ _("Аккаунты и способы входа") }}</span>
+                                    <span class="badge rounded-pill text-bg-primary" id="accounts-count-badge">{{ initial_accounts|length }}</span>
+                                </h2>
+                                <small class="text-muted">{{ _("У каждого аккаунта свой способ входа, логин, пароль и заметка") }}</small>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-primary btn-sm editor-add-account-btn" id="add-account-btn">
+                            <i class="bi bi-plus-lg me-1"></i>{{ _("Добавить аккаунт") }}
+                        </button>
+                    </div>
+                    <div class="card-body">
+                        <div id="accounts-editor-list" class="d-flex flex-column gap-3">
+                            {% for acc in initial_accounts %}
+                            <div class="account-editor-card{% if acc.is_primary %} is-primary{% endif %}" data-account-card>
+                                <input type="hidden" name="account_source[]" value="{{ acc.source }}">
+                                <input type="hidden" name="account_clear_password[]" value="0" class="account-clear-password-input">
+
+                                <div class="account-editor-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                    <div class="d-flex align-items-center gap-2">
+                                        <span class="account-order-badge">#{{ loop.index }}</span>
+                                        <strong class="account-card-heading">{{ acc.label or (_("Основной аккаунт") if acc.is_primary else _("Аккаунт") ~ ' ' ~ loop.index) }}</strong>
+                                        <span class="badge account-primary-badge{% if not acc.is_primary %} d-none{% endif %}">
+                                            <i class="bi bi-star-fill me-1"></i>{{ _("Основной") }}
+                                        </span>
+                                    </div>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <button type="button" class="btn btn-outline-primary btn-sm set-primary-account-btn{% if acc.is_primary %} d-none{% endif %}">
+                                            <i class="bi bi-star me-1"></i>{{ _("Сделать основным") }}
+                                        </button>
+                                        <button type="button" class="btn btn-outline-danger btn-sm remove-account-btn" title="{{ _("Удалить аккаунт") }}">
+                                            <i class="bi bi-trash"></i>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div class="account-editor-card-body">
+                                    <div class="row g-3">
+                                        <div class="col-md-6">
+                                            <label class="form-label">{{ _("Метка аккаунта") }}</label>
+                                            <input type="text" class="form-control account-label-input" name="account_label[]" value="{{ acc.label }}" placeholder="{{ _("Личный, Рабочий, Командный...") }}">
+                                        </div>
+                                        <div class="col-md-6">
+                                            <label class="form-label">{{ _("Способ входа") }}</label>
+                                            <select class="form-select account-method-select" name="account_login_method[]">
+                                                <option value="">{{ _("Не указан") }}</option>
+                                                {% for m_key, m_data in login_method_options.items() %}
+                                                <option value="{{ m_key }}" {% if acc.login_method == m_key %}selected{% endif %}>{{ _(m_data.label) }}</option>
+                                                {% endfor %}
+                                                {% if acc.login_method and acc.login_method in legacy_oauth_methods %}
+                                                <option value="{{ acc.login_method }}" selected>{{ legacy_oauth_methods[acc.login_method].label }}</option>
+                                                {% elif acc.login_method and acc.login_method not in login_method_options %}
+                                                <option value="{{ acc.login_method }}" selected>{{ acc.login_method }}</option>
+                                                {% endif %}
+                                            </select>
+                                        </div>
+                                        <div class="col-12 account-custom-method-wrap{% if acc.login_method != 'other' %} d-none{% endif %}">
+                                            <label class="form-label">{{ _("Укажите способ входа") }}</label>
+                                            <input type="text" class="form-control account-custom-method-input" name="account_login_method_custom[]" value="{{ acc.login_method_custom }}" placeholder="{{ _("Например: Telegram, Discord, VK ID, корпоративный портал") }}">
+                                        </div>
+                                        <div class="col-md-6">
+                                            <label class="form-label">{{ _("Имя пользователя/Email") }}</label>
+                                            <input type="text" class="form-control account-username-input" name="account_username[]" value="{{ acc.username }}" placeholder="user@example.com">
+                                        </div>
+                                        <div class="col-md-6">
+                                            <label class="form-label d-flex justify-content-between align-items-center">
+                                                <span>{{ _("Пароль") }}</span>
+                                                {% if acc.has_password %}
+                                                <span class="account-pw-state saved-pw-badge" data-has-saved="1">
+                                                    <i class="bi bi-lock-fill me-1"></i>{{ _("Пароль сохранён") }}
+                                                </span>
+                                                {% endif %}
+                                            </label>
+                                            <div class="input-group">
+                                                <input type="password" class="form-control account-password-input" name="account_password[]" value="" autocomplete="new-password" placeholder="{{ _('Оставьте пустым, чтобы не менять.') if acc.has_password else _('Введите пароль (необязательно)') }}">
+                                                <button type="button" class="btn btn-outline-secondary toggle-input-pw-btn" title="{{ _("Показать пароль") }}">
+                                                    <i class="bi bi-eye"></i>
+                                                </button>
+                                                <button type="button" class="btn btn-outline-secondary generate-pw-btn" title="{{ _("Сгенерировать пароль") }}">
+                                                    <i class="bi bi-magic"></i>
+                                                </button>
+                                            </div>
+                                            {% if acc.has_password %}
+                                            <div class="d-flex justify-content-between align-items-center mt-1">
+                                                <small class="form-text m-0">{{ _("Оставьте пустым, чтобы сохранить текущий.") }}</small>
+                                                <button type="button" class="btn btn-link btn-sm p-0 text-danger clear-saved-pw-btn">{{ _("Очистить пароль") }}</button>
+                                            </div>
+                                            {% endif %}
+                                        </div>
+                                        <div class="col-12">
+                                            <label class="form-label">{{ _("Дополнительная информация для входа") }}</label>
+                                            <textarea class="form-control account-info-input" name="account_additional_info[]" rows="2" placeholder="{{ _("2FA, резервные коды, API-ключ, подсказка по входу...") }}">{{ acc.additional_info }}</textarea>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            {% endfor %}
+                        </div>
+
+                        <div id="accounts-empty-state" class="accounts-empty-state text-center py-4 d-none">
+                            <i class="bi bi-person-plus fs-3 d-block mb-2 text-muted"></i>
+                            <p class="mb-2 text-muted">{{ _("Аккаунты ещё не добавлены") }}</p>
+                            <button type="button" class="btn btn-outline-primary btn-sm add-account-trigger">
+                                <i class="bi bi-plus-lg me-1"></i>{{ _("Добавить первый аккаунт") }}
+                            </button>
+                        </div>
+
+                        <button type="button" class="btn btn-outline-primary w-100 mt-3 add-account-dashed-btn add-account-trigger">
+                            <i class="bi bi-plus-circle me-1"></i>{{ _("Добавить ещё аккаунт") }}
+                        </button>
+                    </div>
+                </section>
+
+                <!-- Шаблон нового аккаунта -->
+                <template id="account-editor-template">
+                    <div class="account-editor-card" data-account-card>
+                        <input type="hidden" name="account_source[]" value="new">
+                        <input type="hidden" name="account_clear_password[]" value="0" class="account-clear-password-input">
+
+                        <div class="account-editor-card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="account-order-badge">#N</span>
+                                <strong class="account-card-heading">{{ _("Новый аккаунт") }}</strong>
+                                <span class="badge account-primary-badge d-none">
+                                    <i class="bi bi-star-fill me-1"></i>{{ _("Основной") }}
+                                </span>
+                            </div>
+                            <div class="d-flex align-items-center gap-2">
+                                <button type="button" class="btn btn-outline-primary btn-sm set-primary-account-btn">
+                                    <i class="bi bi-star me-1"></i>{{ _("Сделать основным") }}
+                                </button>
+                                <button type="button" class="btn btn-outline-danger btn-sm remove-account-btn" title="{{ _("Удалить аккаунт") }}">
+                                    <i class="bi bi-trash"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="account-editor-card-body">
+                            <div class="row g-3">
+                                <div class="col-md-6">
+                                    <label class="form-label">{{ _("Метка аккаунта") }}</label>
+                                    <input type="text" class="form-control account-label-input" name="account_label[]" value="" placeholder="{{ _("Личный, Рабочий, Командный...") }}">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">{{ _("Способ входа") }}</label>
+                                    <select class="form-select account-method-select" name="account_login_method[]">
+                                        <option value="">{{ _("Не указан") }}</option>
+                                        {% for m_key, m_data in login_method_options.items() %}
+                                        <option value="{{ m_key }}" {% if m_key == 'password' %}selected{% endif %}>{{ _(m_data.label) }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                                <div class="col-12 account-custom-method-wrap d-none">
+                                    <label class="form-label">{{ _("Укажите способ входа") }}</label>
+                                    <input type="text" class="form-control account-custom-method-input" name="account_login_method_custom[]" value="" placeholder="{{ _("Например: Telegram, Discord, VK ID, корпоративный портал") }}">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">{{ _("Имя пользователя/Email") }}</label>
+                                    <input type="text" class="form-control account-username-input" name="account_username[]" value="" placeholder="user@example.com">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">{{ _("Пароль") }}</label>
+                                    <div class="input-group">
+                                        <input type="password" class="form-control account-password-input" name="account_password[]" value="" autocomplete="new-password" placeholder="{{ _("Введите пароль (необязательно)") }}">
+                                        <button type="button" class="btn btn-outline-secondary toggle-input-pw-btn" title="{{ _("Показать пароль") }}">
+                                            <i class="bi bi-eye"></i>
+                                        </button>
+                                        <button type="button" class="btn btn-outline-secondary generate-pw-btn" title="{{ _("Сгенерировать пароль") }}">
+                                            <i class="bi bi-magic"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="col-12">
+                                    <label class="form-label">{{ _("Дополнительная информация для входа") }}</label>
+                                    <textarea class="form-control account-info-input" name="account_additional_info[]" rows="2" placeholder="{{ _("2FA, резервные коды, API-ключ, подсказка по входу...") }}"></textarea>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </template>
+
+                <!-- 3. Подписка и оплата -->
+                <section class="card editor-section-card mb-4" id="section-subscription">
+                    <div class="card-header editor-section-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="editor-section-icon"><i class="bi bi-credit-card"></i></span>
+                            <div>
+                                <h2 class="h6 mb-0">{{ _("Подписка и оплата") }}</h2>
+                                <small class="text-muted">{{ _("Тариф, периодичность списаний и дата следующего платежа") }}</small>
+                            </div>
+                        </div>
+                        <span class="badge text-bg-light border yearly-cost-pill d-none" id="yearly-cost-pill"></span>
+                    </div>
+                    <div class="card-body">
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label for="plan_name" class="form-label">{{ _("Название плана") }}</label>
+                                <input type="text" class="form-control" id="plan_name" name="plan_name" value="{{ sub.plan_name if sub.plan_name else '' }}" placeholder="Pro Plan, Plus, Premium">
+                            </div>
+                            <div class="col-md-6">
+                                <label for="cost_monthly" class="form-label">{{ _("Стоимость в месяц") }}</label>
+                                <input type="number" step="0.01" class="form-control" id="cost_monthly" name="cost_monthly" value="{{ sub.cost_monthly if is_edit and sub.cost_monthly is not none else '' }}" placeholder="20.00">
+                            </div>
+                            <div class="col-md-4">
+                                <label for="currency" class="form-label">{{ _("Валюта") }}</label>
+                                {% set current_currency = sub.currency if sub.currency else 'USD' %}
+                                <select class="form-select" id="currency" name="currency">
+                                    <option value="USD" {% if current_currency == 'USD' %}selected{% endif %}>USD</option>
+                                    <option value="EUR" {% if current_currency == 'EUR' %}selected{% endif %}>EUR</option>
+                                    <option value="RUB" {% if current_currency == 'RUB' %}selected{% endif %}>RUB</option>
+                                    <option value="GBP" {% if current_currency == 'GBP' %}selected{% endif %}>GBP</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label for="billing_cycle" class="form-label">{{ _("Период оплаты") }}</label>
+                                {% set current_cycle = sub.billing_cycle if sub.billing_cycle else 'monthly' %}
+                                <select class="form-select" id="billing_cycle" name="billing_cycle">
+                                    <option value="monthly" {% if current_cycle == 'monthly' %}selected{% endif %}>{{ _("Ежемесячно") }}</option>
+                                    <option value="quarterly" {% if current_cycle == 'quarterly' %}selected{% endif %}>{{ _("Ежеквартально") }}</option>
+                                    <option value="yearly" {% if current_cycle == 'yearly' %}selected{% endif %}>{{ _("Ежегодно") }}</option>
+                                    <option value="weekly" {% if current_cycle == 'weekly' %}selected{% endif %}>{{ _("Еженедельно") }}</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label for="next_payment_date" class="form-label">{{ _("Следующий платёж") }}</label>
+                                <input type="date" class="form-control" id="next_payment_date" name="next_payment_date" value="{{ sub.next_payment_date if sub.next_payment_date else '' }}">
+                            </div>
+                            <div class="col-md-6">
+                                <label for="payment_method" class="form-label">{{ _("Способ оплаты") }}</label>
+                                <input type="text" class="form-control" id="payment_method" name="payment_method" value="{{ sub.payment_method if sub.payment_method else '' }}" placeholder="Credit Card, PayPal, Bank Transfer">
+                            </div>
+                            <div class="col-md-6 d-flex align-items-end">
+                                <div class="form-check form-switch mb-2">
+                                    <input class="form-check-input" type="checkbox" role="switch" id="auto_renewal" name="auto_renewal" {% if (is_edit and sub.auto_renewal) or (not is_edit) %}checked{% endif %}>
+                                    <label class="form-check-label" for="auto_renewal">{{ _("Автопродление") }}</label>
+                                </div>
+                            </div>
+                            <div class="col-12">
+                                <label for="subscription_notes" class="form-label">{{ _("Заметки по подписке") }}</label>
+                                <textarea class="form-control" id="subscription_notes" name="subscription_notes" rows="2" placeholder="{{ _("Особенности тарифа, лимиты, промокоды") }}">{{ sub.notes if sub.notes else '' }}</textarea>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 4. Оформление, возможности и заметки -->
+                <section class="card editor-section-card mb-4" id="section-appearance">
+                    <div class="card-header editor-section-header">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="editor-section-icon"><i class="bi bi-palette"></i></span>
+                            <div>
+                                <h2 class="h6 mb-0">{{ _("Оформление и заметки") }}</h2>
+                                <small class="text-muted">{{ _("Цвет шапки, иконка, теги возможностей и общие заметки") }}</small>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label for="icon_filename" class="form-label">{{ _("Иконка сервиса (заменит текущую)") if is_edit else _("Иконка сервиса") }}</label>
+                                <input class="form-control" type="file" id="icon_filename" name="icon_filename" accept="image/*">
+                                {% if is_edit and svc.icon_filename %}
+                                <div class="d-flex align-items-center gap-2 mt-2">
+                                    <img src="{{ url_for('uploaded_file', filename=svc.icon_filename) }}" alt="icon" class="img-thumbnail" style="width: 36px; height: 36px; object-fit: contain;">
+                                    <small class="text-muted">{{ _("Текущая:") }} {{ svc.icon_filename }}</small>
+                                </div>
+                                {% endif %}
+                            </div>
+                            <div class="col-md-6">
+                                <label for="gradient_color" class="form-label">{{ _("Цвет карточки") }}</label>
+                                <div class="d-flex align-items-center flex-wrap gap-2">
+                                    <input type="color" class="form-control form-control-color" id="gradient_color" name="gradient_color" value="{{ initial_color }}" title="{{ _("Выберите основной цвет") }}">
+                                    <div class="d-flex flex-wrap gap-1" id="color-swatches">
+                                        {% for swatch in color_presets %}
+                                        <button type="button" class="color-swatch-btn{% if initial_color|lower == swatch|lower %} active{% endif %}" data-color="{{ swatch }}" style="background: {{ swatch }};" title="{{ swatch }}" aria-label="{{ swatch }}"></button>
+                                        {% endfor %}
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="account_email" class="form-label">{{ _("Email аккаунта") }} <small class="text-muted">({{ _("кабинет / биллинг") }})</small></label>
+                                <input type="email" class="form-control" id="account_email" name="account_email" value="{{ cab.account_email if cab.account_email else '' }}" placeholder="billing@example.com">
+                            </div>
+                            <div class="col-md-6">
+                                <label for="features" class="form-label">{{ _("Ключевые возможности (через запятую)") }}</label>
+                                <input type="text" class="form-control" id="features" name="features" value="{{ (svc.features | join(', ')) if is_edit and svc.features else '' }}" placeholder="GPT-4, Code Completion, API">
+                            </div>
+                            <div class="col-12">
+                                <label for="notes" class="form-label">{{ _("Дополнительная информация") }}</label>
+                                <textarea class="form-control" id="notes" name="notes" rows="3" placeholder="{{ _("Общие заметки, особенности использования, полезные ссылки") }}">{{ svc.notes if is_edit and svc.notes else '' }}</textarea>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            <!-- Правая колонка: живой предпросмотр карточки -->
+            <div class="col-lg-4">
+                <div class="editor-sidebar-sticky">
+                    <div class="card live-preview-card shadow-sm mb-3">
+                        <div class="card-header live-preview-header" id="preview-header" style="background: linear-gradient(135deg, {{ initial_color }}, {{ svc.gradient_color2 if is_edit and svc.gradient_color2 else '#4a5ab2' }}); color: white;">
+                            <div class="d-flex align-items-center justify-content-between">
+                                <div class="d-flex align-items-center gap-2 min-w-0">
+                                    <span id="preview-icon-wrap" class="preview-icon-wrap">
+                                        {% if is_edit and svc.icon_filename %}
+                                        <img src="{{ url_for('uploaded_file', filename=svc.icon_filename) }}" alt="icon" class="preview-icon-img">
+                                        {% else %}
+                                        <i class="bi bi-robot fs-4"></i>
+                                        {% endif %}
+                                    </span>
+                                    <div class="min-w-0">
+                                        <div class="fw-semibold text-truncate" id="preview-name">{{ svc.name if is_edit and svc.name else _("Название сервиса") }}</div>
+                                        <small class="opacity-75 text-truncate d-block" id="preview-provider">{{ svc.provider if is_edit and svc.provider else _("Провайдер") }}</small>
+                                    </div>
+                                </div>
+                                <span class="badge bg-light text-dark preview-type-badge" id="preview-type">{{ svc.service_type if is_edit and svc.service_type else 'AI Service' }}</span>
+                            </div>
+                        </div>
+                        <div class="card-body p-3">
+                            <div class="row text-center border-bottom pb-2 mb-3 g-2">
+                                <div class="col-4">
+                                    <small class="text-muted d-block">{{ _("Стоимость") }}</small>
+                                    <strong class="small" id="preview-cost">{{ _("Бесплатно") }}</strong>
+                                </div>
+                                <div class="col-4">
+                                    <small class="text-muted d-block">{{ _("След. платёж") }}</small>
+                                    <strong class="small" id="preview-payment">{{ sub.next_payment_date if sub.next_payment_date else 'N/A' }}</strong>
+                                </div>
+                                <div class="col-4">
+                                    <small class="text-muted d-block">{{ _("Статус") }}</small>
+                                    <span class="badge bg-success" id="preview-status">{{ _("Активен") }}</span>
+                                </div>
+                            </div>
+
+                            <div class="mb-2 d-flex justify-content-between align-items-center">
+                                <small class="text-muted fw-semibold"><i class="bi bi-people me-1"></i>{{ _("Аккаунты и вход") }}</small>
+                                <span class="badge text-bg-secondary" id="preview-accounts-count">0</span>
+                            </div>
+                            <div id="preview-accounts-list" class="d-flex flex-column gap-2"></div>
+                        </div>
+                    </div>
+
+                    {% if is_edit %}
+                    <div class="card editor-meta-card">
+                        <div class="card-body small">
+                            <div class="d-flex align-items-center gap-2 fw-semibold mb-2">
+                                <i class="bi bi-shield-lock text-primary"></i>
+                                <span>{{ _("Информация о сервисе") }}</span>
+                            </div>
+                            {% if svc.created_at %}
+                            <div class="d-flex justify-content-between text-muted mb-1">
+                                <span>{{ _("Создан:") }}</span>
+                                <span>{{ svc.created_at | format_datetime }}</span>
+                            </div>
+                            {% endif %}
+                            {% if svc.updated_at %}
+                            <div class="d-flex justify-content-between text-muted mb-2">
+                                <span>{{ _("Обновлён:") }}</span>
+                                <span>{{ svc.updated_at | format_datetime }}</span>
+                            </div>
+                            {% endif %}
+                            <div class="editor-security-note mt-2">
+                                <i class="bi bi-lock me-1"></i>{{ _("Все пароли автоматически шифруются при сохранении") }}
+                            </div>
+                        </div>
+                    </div>
+                    {% else %}
+                    <div class="card editor-meta-card">
+                        <div class="card-body small">
+                            <div class="d-flex align-items-center gap-2 fw-semibold mb-2">
+                                <i class="bi bi-lightning-charge text-primary"></i>
+                                <span>{{ _("Быстрое заполнение") }}</span>
+                            </div>
+                            <p class="text-muted mb-2">{{ _("Нажмите, чтобы заполнить типовые поля сервиса:") }}</p>
+                            <div class="d-flex flex-wrap gap-2 mb-3">
+                                <button type="button" class="btn btn-outline-secondary btn-sm preset-fill-btn" data-preset="ChatGPT Plus">ChatGPT Plus</button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm preset-fill-btn" data-preset="Cursor AI">Cursor AI</button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm preset-fill-btn" data-preset="Claude">Claude</button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm preset-fill-btn" data-preset="Medium">Medium</button>
+                            </div>
+                            <div class="editor-security-note">
+                                <i class="bi bi-lock me-1"></i>{{ _("Все пароли автоматически шифруются при сохранении") }}
+                            </div>
+                        </div>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+
+        <!-- Закреплённая панель сохранения -->
+        <div class="sticky-save-bar">
+            <div class="container d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div class="small text-muted d-flex align-items-center gap-2">
+                    <i class="bi bi-shield-check text-success"></i>
+                    <span id="sticky-accounts-summary"></span>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <a href="{{ cancel_url }}" class="btn btn-outline-secondary">{{ _("Отмена") }}</a>
+                    <button type="submit" class="btn btn-primary px-4">
+                        <i class="bi bi-check2 me-1"></i>{{ _("Сохранить изменения") if is_edit else _("Сохранить AI-сервис") }}
+                    </button>
+                </div>
+            </div>
+        </div>
+    </form>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const i18n = {
+        primaryAccount: {{ _("Основной аккаунт")|tojson }},
+        accountN: {{ _("Аккаунт")|tojson }},
+        primaryBadge: {{ _("Основной")|tojson }},
+        noAccountsPreview: {{ _("Аккаунты не указаны")|tojson }},
+        free: {{ _("Бесплатно")|tojson }},
+        perYear: {{ _("в год")|tojson }},
+        approx: {{ _("Примерно")|tojson }},
+        savedPw: {{ _("Пароль сохранён")|tojson }},
+        pwWillBeCleared: {{ _("Пароль будет удалён")|tojson }},
+        clearPw: {{ _("Очистить пароль")|tojson }},
+        keepPw: {{ _("Оставить пароль")|tojson }},
+        showPw: {{ _("Показать пароль")|tojson }},
+        hidePw: {{ _("Скрыть пароль")|tojson }},
+        accountsSummary: {{ _("Аккаунтов:")|tojson }},
+        encryptedNote: {{ _("пароли шифруются Fernet")|tojson }},
+        serviceNamePlaceholder: {{ _("Название сервиса")|tojson }},
+        providerPlaceholder: {{ _("Провайдер")|tojson }},
+        methodNotSet: {{ _("Способ не указан")|tojson }},
+        statusLabels: {
+            active: { text: {{ _("Активен")|tojson }}, cls: 'bg-success' },
+            inactive: { text: {{ _("Неактивен")|tojson }}, cls: 'bg-secondary' },
+            trial: { text: {{ _("Пробная версия")|tojson }}, cls: 'bg-info' },
+            expired: { text: {{ _("Истёк")|tojson }}, cls: 'bg-danger' },
+            cancelled: { text: {{ _("Отменён")|tojson }}, cls: 'bg-warning' }
+        }
+    };
+
+    const form = document.getElementById('service-editor-form');
+    const accountsList = document.getElementById('accounts-editor-list');
+    const accountTemplate = document.getElementById('account-editor-template');
+    const emptyState = document.getElementById('accounts-empty-state');
+    const primaryIndexInput = document.getElementById('account_primary_index');
+    const countBadge = document.getElementById('accounts-count-badge');
+    const stickySummary = document.getElementById('sticky-accounts-summary');
+
+    // URL auto-protocol
+    ['login_url', 'dashboard_url'].forEach(fieldId => {
+        const field = document.getElementById(fieldId);
+        if (field) {
+            field.addEventListener('blur', function() {
+                if (this.value && !/^https?:\/\//i.test(this.value.trim())) {
+                    this.value = 'https://' + this.value.trim();
+                }
+            });
+        }
+    });
+
+    // Helper: darken hex for gradient preview
+    function darkenHex(hex, factor = 0.7) {
+        if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return '#4a5ab2';
+        const r = Math.min(255, Math.max(0, Math.round(parseInt(hex.slice(1, 3), 16) * factor)));
+        const g = Math.min(255, Math.max(0, Math.round(parseInt(hex.slice(3, 5), 16) * factor)));
+        const b = Math.min(255, Math.max(0, Math.round(parseInt(hex.slice(5, 7), 16) * factor)));
+        return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+    }
+
+    function generateStrongPassword(length = 18) {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_';
+        const arr = new Uint32Array(length);
+        if (window.crypto && window.crypto.getRandomValues) {
+            window.crypto.getRandomValues(arr);
+            return Array.from(arr, x => chars[x % chars.length]).join('');
+        }
+        let out = '';
+        for (let i = 0; i < length; i++) out += chars[Math.floor(Math.random() * chars.length)];
+        return out;
+    }
+
+    function getAccountCards() {
+        return Array.from(accountsList.querySelectorAll('[data-account-card]'));
+    }
+
+    function getMethodLabelFromCard(card) {
+        const select = card.querySelector('.account-method-select');
+        const customInput = card.querySelector('.account-custom-method-input');
+        if (!select || !select.value) return '';
+        if (select.value === 'other') {
+            return (customInput && customInput.value.trim()) ? customInput.value.trim() : select.options[select.selectedIndex].text;
+        }
+        return select.options[select.selectedIndex] ? select.options[select.selectedIndex].text : select.value;
+    }
+
+    function syncAccountsUI() {
+        const cards = getAccountCards();
+        const count = cards.length;
+        if (countBadge) countBadge.textContent = count;
+        if (emptyState) emptyState.classList.toggle('d-none', count > 0);
+        if (stickySummary) stickySummary.textContent = `${i18n.accountsSummary} ${count} · ${i18n.encryptedNote}`;
+
+        let primaryIdx = cards.findIndex(c => c.classList.contains('is-primary'));
+        if (count > 0 && primaryIdx === -1) {
+            primaryIdx = 0;
+            cards[0].classList.add('is-primary');
+        }
+        if (primaryIndexInput) primaryIndexInput.value = primaryIdx >= 0 ? String(primaryIdx) : '0';
+
+        cards.forEach((card, idx) => {
+            const isPrimary = (idx === primaryIdx);
+            card.classList.toggle('is-primary', isPrimary);
+            const orderBadge = card.querySelector('.account-order-badge');
+            if (orderBadge) orderBadge.textContent = `#${idx + 1}`;
+            const primaryBadge = card.querySelector('.account-primary-badge');
+            if (primaryBadge) primaryBadge.classList.toggle('d-none', !isPrimary);
+            const setPrimaryBtn = card.querySelector('.set-primary-account-btn');
+            if (setPrimaryBtn) setPrimaryBtn.classList.toggle('d-none', isPrimary);
+
+            const labelVal = (card.querySelector('.account-label-input')?.value || '').trim();
+            const heading = card.querySelector('.account-card-heading');
+            if (heading) {
+                heading.textContent = labelVal || (isPrimary ? i18n.primaryAccount : `${i18n.accountN} ${idx + 1}`);
+            }
+
+            const methodSelect = card.querySelector('.account-method-select');
+            const customWrap = card.querySelector('.account-custom-method-wrap');
+            if (methodSelect && customWrap) {
+                customWrap.classList.toggle('d-none', methodSelect.value !== 'other');
+            }
+        });
+
+        updateLivePreview();
+    }
+
+    function addAccountCard() {
+        const node = accountTemplate.content.cloneNode(true);
+        accountsList.appendChild(node);
+        const cards = getAccountCards();
+        if (cards.length === 1) {
+            cards[0].classList.add('is-primary');
+        }
+        syncAccountsUI();
+        const newCard = cards[cards.length - 1];
+        if (newCard) {
+            const labelInput = newCard.querySelector('.account-label-input');
+            if (labelInput) labelInput.focus();
+        }
+    }
+
+    document.getElementById('add-account-btn')?.addEventListener('click', addAccountCard);
+    document.querySelectorAll('.add-account-trigger').forEach(btn => {
+        btn.addEventListener('click', addAccountCard);
+    });
+
+    accountsList.addEventListener('click', function(e) {
+        const card = e.target.closest('[data-account-card]');
+        if (!card) return;
+
+        if (e.target.closest('.set-primary-account-btn')) {
+            getAccountCards().forEach(c => c.classList.remove('is-primary'));
+            card.classList.add('is-primary');
+            syncAccountsUI();
+            return;
+        }
+
+        if (e.target.closest('.remove-account-btn')) {
+            card.remove();
+            syncAccountsUI();
+            return;
+        }
+
+        const togglePwBtn = e.target.closest('.toggle-input-pw-btn');
+        if (togglePwBtn) {
+            const input = card.querySelector('.account-password-input');
+            const icon = togglePwBtn.querySelector('i');
+            if (input) {
+                const show = input.type === 'password';
+                input.type = show ? 'text' : 'password';
+                togglePwBtn.title = show ? i18n.hidePw : i18n.showPw;
+                if (icon) icon.className = show ? 'bi bi-eye-slash' : 'bi bi-eye';
+            }
+            return;
+        }
+
+        const genBtn = e.target.closest('.generate-pw-btn');
+        if (genBtn) {
+            const input = card.querySelector('.account-password-input');
+            const toggleBtn = card.querySelector('.toggle-input-pw-btn');
+            const clearInput = card.querySelector('.account-clear-password-input');
+            if (input) {
+                input.value = generateStrongPassword(18);
+                input.type = 'text';
+                if (clearInput) clearInput.value = '0';
+                if (toggleBtn) {
+                    toggleBtn.title = i18n.hidePw;
+                    const icon = toggleBtn.querySelector('i');
+                    if (icon) icon.className = 'bi bi-eye-slash';
+                }
+                updateLivePreview();
+            }
+            return;
+        }
+
+        const clearBtn = e.target.closest('.clear-saved-pw-btn');
+        if (clearBtn) {
+            const clearInput = card.querySelector('.account-clear-password-input');
+            const badge = card.querySelector('.saved-pw-badge');
+            const pwInput = card.querySelector('.account-password-input');
+            if (clearInput) {
+                const clearing = clearInput.value !== '1';
+                clearInput.value = clearing ? '1' : '0';
+                if (clearing && pwInput) pwInput.value = '';
+                clearBtn.textContent = clearing ? i18n.keepPw : i18n.clearPw;
+                if (badge) {
+                    badge.classList.toggle('pw-cleared', clearing);
+                    badge.innerHTML = clearing
+                        ? `<i class="bi bi-x-circle me-1"></i>${i18n.pwWillBeCleared}`
+                        : `<i class="bi bi-lock-fill me-1"></i>${i18n.savedPw}`;
+                }
+            }
+        }
+    });
+
+    accountsList.addEventListener('input', function(e) {
+        const card = e.target.closest('[data-account-card]');
+        if (!card) return;
+        if (e.target.classList.contains('account-password-input') && e.target.value) {
+            const clearInput = card.querySelector('.account-clear-password-input');
+            if (clearInput) clearInput.value = '0';
+        }
+        syncAccountsUI();
+    });
+
+    accountsList.addEventListener('change', function(e) {
+        if (e.target.closest('[data-account-card]')) {
+            syncAccountsUI();
+        }
+    });
+
+    // Live preview updates
+    function updateLivePreview() {
+        const nameVal = (document.getElementById('name')?.value || '').trim();
+        const providerVal = (document.getElementById('provider')?.value || '').trim();
+        const typeVal = document.getElementById('service_type')?.value || 'AI Service';
+        const statusVal = document.getElementById('status')?.value || 'active';
+        const colorVal = document.getElementById('gradient_color')?.value || '#667eea';
+        const costVal = parseFloat(document.getElementById('cost_monthly')?.value);
+        const currencyVal = document.getElementById('currency')?.value || 'USD';
+        const cycleVal = document.getElementById('billing_cycle')?.value || 'monthly';
+        const nextPaymentVal = document.getElementById('next_payment_date')?.value || 'N/A';
+
+        const titleName = document.getElementById('page-title-name');
+        if (titleName && nameVal) titleName.textContent = nameVal;
+
+        const prevName = document.getElementById('preview-name');
+        if (prevName) prevName.textContent = nameVal || i18n.serviceNamePlaceholder;
+        const prevProvider = document.getElementById('preview-provider');
+        if (prevProvider) prevProvider.textContent = providerVal || i18n.providerPlaceholder;
+        const prevType = document.getElementById('preview-type');
+        if (prevType) prevType.textContent = typeVal || 'AI Service';
+
+        const prevHeader = document.getElementById('preview-header');
+        if (prevHeader) {
+            prevHeader.style.background = `linear-gradient(135deg, ${colorVal}, ${darkenHex(colorVal, 0.7)})`;
+        }
+
+        const prevStatus = document.getElementById('preview-status');
+        if (prevStatus) {
+            const st = i18n.statusLabels[statusVal] || { text: statusVal, cls: 'bg-secondary' };
+            prevStatus.textContent = st.text;
+            prevStatus.className = 'badge ' + st.cls;
+        }
+
+        const prevCost = document.getElementById('preview-cost');
+        const yearlyPill = document.getElementById('yearly-cost-pill');
+        if (!isNaN(costVal) && costVal > 0) {
+            const sym = currencyVal === 'RUB' ? '' : (currencyVal === 'EUR' ? '€' : (currencyVal === 'GBP' ? '£' : '$'));
+            const suffix = currencyVal === 'RUB' ? ' ₽' : '';
+            if (prevCost) prevCost.textContent = `${sym}${costVal.toFixed(2)}${suffix}`;
+
+            let yearly = costVal * 12;
+            if (cycleVal === 'weekly') yearly = costVal * 52;
+            else if (cycleVal === 'quarterly') yearly = costVal * 4;
+            else if (cycleVal === 'yearly') yearly = costVal;
+            if (yearlyPill) {
+                yearlyPill.textContent = `≈ ${sym}${yearly.toFixed(2)} ${currencyVal} / ${i18n.perYear}`;
+                yearlyPill.classList.remove('d-none');
+            }
+        } else {
+            if (prevCost) prevCost.textContent = i18n.free;
+            if (yearlyPill) yearlyPill.classList.add('d-none');
+        }
+
+        const prevPay = document.getElementById('preview-payment');
+        if (prevPay) prevPay.textContent = nextPaymentVal || 'N/A';
+
+        // Accounts preview list
+        const prevAccList = document.getElementById('preview-accounts-list');
+        const prevAccCount = document.getElementById('preview-accounts-count');
+        const cards = getAccountCards();
+        if (prevAccCount) prevAccCount.textContent = cards.length;
+        if (prevAccList) {
+            prevAccList.innerHTML = '';
+            if (cards.length === 0) {
+                const empty = document.createElement('div');
+                empty.className = 'small text-muted text-center py-2';
+                empty.textContent = i18n.noAccountsPreview;
+                prevAccList.appendChild(empty);
+            } else {
+                cards.forEach((card, idx) => {
+                    const isPrimary = card.classList.contains('is-primary');
+                    const label = (card.querySelector('.account-label-input')?.value || '').trim()
+                        || (isPrimary ? i18n.primaryAccount : `${i18n.accountN} ${idx + 1}`);
+                    const username = (card.querySelector('.account-username-input')?.value || '').trim();
+                    const methodLabel = getMethodLabelFromCard(card) || i18n.methodNotSet;
+
+                    const item = document.createElement('div');
+                    item.className = 'preview-account-row' + (isPrimary ? ' is-primary' : '');
+
+                    const top = document.createElement('div');
+                    top.className = 'd-flex justify-content-between align-items-center gap-2';
+                    const titleEl = document.createElement('span');
+                    titleEl.className = 'fw-semibold small text-truncate';
+                    titleEl.textContent = (isPrimary ? '★ ' : '') + label;
+                    const badgeEl = document.createElement('span');
+                    badgeEl.className = 'badge preview-method-pill text-truncate';
+                    badgeEl.textContent = methodLabel;
+                    top.appendChild(titleEl);
+                    top.appendChild(badgeEl);
+                    item.appendChild(top);
+
+                    if (username) {
+                        const userEl = document.createElement('div');
+                        userEl.className = 'small text-muted text-truncate mt-1';
+                        userEl.textContent = username;
+                        item.appendChild(userEl);
+                    }
+                    prevAccList.appendChild(item);
+                });
+            }
+        }
+    }
+
+    // Bind live preview fields
+    ['name', 'provider', 'service_type', 'status', 'cost_monthly', 'currency', 'billing_cycle', 'next_payment_date', 'gradient_color'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) {
+            el.addEventListener('input', updateLivePreview);
+            el.addEventListener('change', updateLivePreview);
+        }
+    });
+
+    // Color swatches
+    const colorInput = document.getElementById('gradient_color');
+    document.querySelectorAll('.color-swatch-btn').forEach(btn => {
+        btn.addEventListener('click', function() {
+            const c = this.getAttribute('data-color');
+            if (colorInput && c) {
+                colorInput.value = c;
+                document.querySelectorAll('.color-swatch-btn').forEach(b => b.classList.remove('active'));
+                this.classList.add('active');
+                updateLivePreview();
+            }
+        });
+    });
+    colorInput?.addEventListener('input', function() {
+        const val = this.value.toLowerCase();
+        document.querySelectorAll('.color-swatch-btn').forEach(b => {
+            b.classList.toggle('active', (b.getAttribute('data-color') || '').toLowerCase() === val);
+        });
+    });
+
+    // Icon file live preview
+    const iconInput = document.getElementById('icon_filename');
+    iconInput?.addEventListener('change', function() {
+        const file = this.files && this.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function(ev) {
+            const wrap = document.getElementById('preview-icon-wrap');
+            if (wrap && ev.target?.result) {
+                wrap.innerHTML = '';
+                const img = document.createElement('img');
+                img.src = ev.target.result;
+                img.alt = 'icon';
+                img.className = 'preview-icon-img';
+                wrap.appendChild(img);
+            }
+        };
+        reader.readAsDataURL(file);
+    });
+
+    // Quick presets on Add page
+    const servicePresets = {
+        'ChatGPT Plus': {
+            name: 'ChatGPT Plus',
+            provider: 'OpenAI',
+            service_type: 'AI Writing Assistant',
+            login_url: 'https://chatgpt.com/',
+            dashboard_url: 'https://platform.openai.com/dashboard',
+            cost_monthly: '20',
+            currency: 'USD',
+            gradient_color: '#10a37f',
+            features: 'Advanced AI Conversations, GPT-4 Access, Priority Access'
+        },
+        'Cursor AI': {
+            name: 'Cursor AI',
+            provider: 'Anysphere Inc',
+            service_type: 'AI Development Tool',
+            login_url: 'https://cursor.sh/login',
+            dashboard_url: 'https://cursor.sh/dashboard',
+            cost_monthly: '20',
+            currency: 'USD',
+            gradient_color: '#334155',
+            features: 'AI Code Completion, Chat with Codebase, Command Palette AI'
+        },
+        'Claude': {
+            name: 'Claude Pro',
+            provider: 'Anthropic',
+            service_type: 'AI Writing Assistant',
+            login_url: 'https://claude.ai/login',
+            dashboard_url: 'https://console.anthropic.com/',
+            cost_monthly: '20',
+            currency: 'USD',
+            gradient_color: '#d97706',
+            features: 'Long Context, Coding, Artifacts'
+        },
+        'Medium': {
+            name: 'Medium',
+            provider: 'Medium',
+            service_type: 'Media Platform',
+            login_url: 'https://medium.com/signin',
+            dashboard_url: 'https://medium.com/me/settings',
+            cost_monthly: '5',
+            currency: 'USD',
+            gradient_color: '#008060',
+            features: 'Unlimited Reading, Member-only Stories, Creator Tools'
+        }
+    };
+
+    document.querySelectorAll('.preset-fill-btn').forEach(btn => {
+        btn.addEventListener('click', function() {
+            const preset = servicePresets[this.getAttribute('data-preset')];
+            if (!preset) return;
+            Object.entries(preset).forEach(([key, val]) => {
+                const field = document.getElementById(key);
+                if (field && (!field.value || key === 'gradient_color' || key === 'name')) {
+                    field.value = val;
+                }
+            });
+            updateLivePreview();
+        });
+    });
+
+    // Smooth section pill active state
+    document.querySelectorAll('.editor-nav-pill').forEach(pill => {
+        pill.addEventListener('click', function() {
+            document.querySelectorAll('.editor-nav-pill').forEach(p => p.classList.remove('active'));
+            this.classList.add('active');
+        });
+    });
+
+    // Esc exits only when not actively typing inside a form field
+    document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') {
+            const tag = (document.activeElement?.tagName || '').toLowerCase();
+            if (!['input', 'textarea', 'select'].includes(tag)) {
+                window.location.href = {{ cancel_url|tojson }};
+            }
+        }
+    });
+
+    syncAccountsUI();
+});
+</script>

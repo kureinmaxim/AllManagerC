@@ -489,6 +489,238 @@ if not SECRET_KEY:
 
 fernet = Fernet(SECRET_KEY.encode())
 
+LOGIN_METHOD_CATALOG = {
+    'password': {'label': 'Email / логин + пароль', 'icon': 'bi-key-fill', 'badge': 'method-password'},
+    'google': {'label': 'Google', 'icon': 'bi-google', 'badge': 'method-google'},
+    'apple': {'label': 'Apple ID', 'icon': 'bi-apple', 'badge': 'method-apple'},
+    'github': {'label': 'GitHub', 'icon': 'bi-github', 'badge': 'method-github'},
+    'microsoft': {'label': 'Microsoft', 'icon': 'bi-microsoft', 'badge': 'method-microsoft'},
+    'sso': {'label': 'Корпоративный SSO', 'icon': 'bi-building-lock', 'badge': 'method-sso'},
+    'passkey': {'label': 'Passkey / YubiKey', 'icon': 'bi-fingerprint', 'badge': 'method-passkey'},
+    'magic_link': {'label': 'Код / ссылка на почту', 'icon': 'bi-envelope-check', 'badge': 'method-magic'},
+    'api_key': {'label': 'API-ключ / токен', 'icon': 'bi-braces', 'badge': 'method-api'},
+    'other': {'label': 'Другой способ', 'icon': 'bi-sliders', 'badge': 'method-other'},
+}
+
+LEGACY_OAUTH_CATALOG = {
+    'cursor': {'label': 'Cursor Account', 'icon': 'bi-lightning-charge-fill', 'badge': 'method-service'},
+    'openai': {'label': 'OpenAI Account', 'icon': 'bi-robot', 'badge': 'method-service'},
+    'medium': {'label': 'Medium Account', 'icon': 'bi-journal-text', 'badge': 'method-service'},
+    'notion': {'label': 'Notion Account', 'icon': 'bi-file-earmark-text', 'badge': 'method-service'},
+    'figma': {'label': 'Figma Account', 'icon': 'bi-palette', 'badge': 'method-service'},
+}
+
+OAUTH_METHOD_KEYS = {'google', 'apple', 'github', 'microsoft', 'cursor', 'openai', 'medium', 'notion', 'figma'}
+
+
+def get_login_method_info(method_key, custom_label=''):
+    """Return display metadata for an account login method."""
+    key = (method_key or '').strip()
+    custom = (custom_label or '').strip()
+    if not key and not custom:
+        return None
+    if key == 'other':
+        return {
+            'key': 'other',
+            'label': custom or _('Другой способ'),
+            'icon': 'bi-sliders',
+            'badge': 'method-other',
+            'is_custom': bool(custom),
+        }
+    if key in LOGIN_METHOD_CATALOG:
+        entry = LOGIN_METHOD_CATALOG[key]
+        return {
+            'key': key,
+            'label': _(entry['label']),
+            'icon': entry['icon'],
+            'badge': entry['badge'],
+            'is_custom': False,
+        }
+    if key in LEGACY_OAUTH_CATALOG:
+        entry = LEGACY_OAUTH_CATALOG[key]
+        return {
+            'key': key,
+            'label': entry['label'],
+            'icon': entry['icon'],
+            'badge': entry['badge'],
+            'is_custom': False,
+        }
+    return {
+        'key': key or 'other',
+        'label': custom or key,
+        'icon': 'bi-box-arrow-in-right',
+        'badge': 'method-other',
+        'is_custom': True,
+    }
+
+
+def _extract_account_view(raw_cred, source, is_primary=False, fallback_method=''):
+    """Build a display-ready account dictionary without mutating persisted data."""
+    cred = raw_cred if isinstance(raw_cred, dict) else {}
+    username = cred.get('username_decrypted')
+    if username is None:
+        username = decrypt_data(cred.get('username', ''))
+    password = cred.get('password_decrypted')
+    if password is None:
+        password = decrypt_data(cred.get('password', ''))
+    additional_info = cred.get('additional_info_decrypted')
+    if additional_info is None:
+        additional_info = decrypt_data(cred.get('additional_info', ''))
+
+    label = (cred.get('label') or '').strip()
+    login_method = (cred.get('login_method') or '').strip()
+    if not login_method and fallback_method:
+        login_method = fallback_method.strip()
+    login_method_custom = (cred.get('login_method_custom') or '').strip()
+    has_password = bool(password or cred.get('password'))
+
+    return {
+        'source': source,
+        'is_primary': is_primary,
+        'label': label,
+        'login_method': login_method,
+        'login_method_custom': login_method_custom,
+        'method_info': get_login_method_info(login_method, login_method_custom),
+        'username': username or '',
+        'password': password or '',
+        'has_password': has_password,
+        'additional_info': additional_info or '',
+    }
+
+
+def get_service_accounts(service):
+    """Return a unified, backward-compatible list of accounts for a service."""
+    accounts = []
+    if not isinstance(service, dict):
+        return accounts
+
+    primary_raw = service.get('credentials') if isinstance(service.get('credentials'), dict) else {}
+    fallback_method = service.get('preferred_oauth_method') or ''
+    primary = _extract_account_view(primary_raw, source='primary', is_primary=True, fallback_method=fallback_method)
+    if any([
+        primary['label'], primary['login_method'], primary['login_method_custom'],
+        primary['username'], primary['has_password'], primary['additional_info']
+    ]):
+        accounts.append(primary)
+
+    extras = service.get('credentials_list')
+    if isinstance(extras, list):
+        for idx, extra in enumerate(extras):
+            if not isinstance(extra, dict):
+                continue
+            item = _extract_account_view(extra, source=f'extra:{idx}', is_primary=False)
+            if any([
+                item['label'], item['login_method'], item['login_method_custom'],
+                item['username'], item['has_password'], item['additional_info']
+            ]):
+                accounts.append(item)
+
+    if accounts and not any(acc['is_primary'] for acc in accounts):
+        accounts[0]['is_primary'] = True
+    return accounts
+
+
+def collect_service_accounts(form, existing_service=None):
+    """Collect unified account rows into (primary_credentials, credentials_list, preferred_oauth_method)."""
+    sources = form.getlist('account_source[]')
+    labels = form.getlist('account_label[]')
+    methods = form.getlist('account_login_method[]')
+    custom_methods = form.getlist('account_login_method_custom[]')
+    usernames = form.getlist('account_username[]')
+    passwords = form.getlist('account_password[]')
+    clear_passwords = form.getlist('account_clear_password[]')
+    additional_infos = form.getlist('account_additional_info[]')
+
+    try:
+        primary_index = int(form.get('account_primary_index', '0'))
+    except (TypeError, ValueError):
+        primary_index = 0
+
+    existing_primary = {}
+    existing_extras = []
+    if isinstance(existing_service, dict):
+        if isinstance(existing_service.get('credentials'), dict):
+            existing_primary = existing_service['credentials']
+        if isinstance(existing_service.get('credentials_list'), list):
+            existing_extras = existing_service['credentials_list']
+
+    collected = []
+    chosen_primary_pos = None
+
+    for i, source in enumerate(sources):
+        previous = {}
+        if source == 'primary':
+            previous = existing_primary
+        elif source.startswith('extra:'):
+            idx_str = source.split(':', 1)[1]
+            if idx_str.isdigit() and int(idx_str) < len(existing_extras):
+                candidate = existing_extras[int(idx_str)]
+                if isinstance(candidate, dict):
+                    previous = candidate
+
+        label = (labels[i] if i < len(labels) else '').strip()
+        login_method = (methods[i] if i < len(methods) else '').strip()
+        login_method_custom = (custom_methods[i] if i < len(custom_methods) else '').strip()
+        if login_method != 'other':
+            login_method_custom = ''
+        username = (usernames[i] if i < len(usernames) else '').strip()
+        password = passwords[i] if i < len(passwords) else ''
+        clear_pw = (clear_passwords[i] if i < len(clear_passwords) else '0') == '1'
+        additional_info = additional_infos[i] if i < len(additional_infos) else ''
+
+        if password:
+            encrypted_password = encrypt_data(password)
+        elif clear_pw:
+            encrypted_password = ''
+        else:
+            encrypted_password = previous.get('password', '')
+
+        if not any([label, login_method, login_method_custom, username, encrypted_password, additional_info.strip()]):
+            continue
+
+        record = {key: value for key, value in previous.items() if not key.endswith('_decrypted')}
+        record['label'] = label
+        record['login_method'] = login_method
+        record['login_method_custom'] = login_method_custom
+        record['username'] = encrypt_data(username)
+        record['password'] = encrypted_password
+        record['additional_info'] = encrypt_data(additional_info)
+
+        if i == primary_index:
+            chosen_primary_pos = len(collected)
+        collected.append(record)
+
+    if not collected:
+        empty_primary = {
+            'label': '',
+            'login_method': '',
+            'login_method_custom': '',
+            'username': '',
+            'password': '',
+            'additional_info': '',
+        }
+        return empty_primary, [], ''
+
+    if chosen_primary_pos is None:
+        chosen_primary_pos = 0
+
+    primary_credentials = collected[chosen_primary_pos]
+    credentials_list = [item for idx, item in enumerate(collected) if idx != chosen_primary_pos]
+    primary_method = primary_credentials.get('login_method', '')
+    preferred_oauth = primary_method if primary_method in OAUTH_METHOD_KEYS else ''
+    return primary_credentials, credentials_list, preferred_oauth
+
+
+@app.context_processor
+def inject_account_helpers():
+    return {
+        'get_service_accounts': get_service_accounts,
+        'get_login_method_info': get_login_method_info,
+        'login_method_options': LOGIN_METHOD_CATALOG,
+        'legacy_oauth_methods': LEGACY_OAUTH_CATALOG,
+    }
+
+
 def collect_extra_credentials(form, existing=()):
     """Encrypt submitted accounts, retaining an unchanged password by original index."""
     usernames = form.getlist('extra_username[]')
@@ -1196,20 +1428,27 @@ def add_service():
         else:
             new_service_id = 1
 
+        if 'account_form_mode' in request.form or 'account_source[]' in request.form:
+            primary_credentials, credentials_list, preferred_oauth = collect_service_accounts(request.form)
+        else:
+            primary_credentials = {
+                "username": encrypt_data(request.form.get('username')),
+                "password": encrypt_data(request.form.get('password')),
+                "additional_info": encrypt_data(request.form.get('additional_info'))
+            }
+            credentials_list = collect_extra_credentials(request.form)
+            preferred_oauth = request.form.get('preferred_oauth_method')
+
         new_service = {
             "id": new_service_id,
             "name": request.form.get('name'),
             "service_type": request.form.get('service_type'),
             "provider": request.form.get('provider'),
             "login_url": request.form.get('login_url'),
-            "preferred_oauth_method": request.form.get('preferred_oauth_method'),
-            "credentials": {
-                "username": encrypt_data(request.form.get('username')),
-                "password": encrypt_data(request.form.get('password')),
-                "additional_info": encrypt_data(request.form.get('additional_info'))
-            },
+            "preferred_oauth_method": preferred_oauth,
+            "credentials": primary_credentials,
             # Список дополнительных учетных данных (массив)
-            "credentials_list": [],
+            "credentials_list": credentials_list,
             "subscription": {
                 "plan_name": request.form.get('plan_name'),
                 "cost_monthly": float(request.form.get('cost_monthly')) if request.form.get('cost_monthly') else 0.0,
@@ -1232,7 +1471,10 @@ def add_service():
         }
 
         # Градиент
-        new_service['gradient_color'] = request.form.get('gradient_color', '#667eea')
+        raw_color = (request.form.get('gradient_color') or '#667eea').strip()
+        if not re.fullmatch(r'#[0-9a-fA-F]{6}', raw_color):
+            raw_color = '#667eea'
+        new_service['gradient_color'] = raw_color
         
         # Автоматическая генерация градиента
         base_rgb = [
@@ -1266,10 +1508,9 @@ def add_service():
                 new_service['icon_filename'] = unique_filename
 
         services.append(new_service)
-        new_service['credentials_list'] = collect_extra_credentials(request.form)
         save_ai_services(services)
-        flash('AI-сервис успешно добавлен!', 'success')
-        return redirect('/')
+        flash(_('AI-сервис успешно добавлен!'), 'success')
+        return redirect(url_for('index', highlight_id=new_service['id']))
     
     # Для GET запроса
     # Загружаем схему для динамического формирования полей формы
@@ -1310,7 +1551,7 @@ def add_service():
             }
             print(f"✅ Использована встроенная схема")
     
-    return render_template('add_service.html', schema=schema)
+    return render_template('add_service.html', schema=schema, accounts=[])
 
 @app.route('/delete/<service_id>', methods=['POST'])
 @yubikey_auth.require_auth if yubikey_auth else (lambda f: f)
@@ -1357,7 +1598,7 @@ def clear_service(service_id):
     if not service:
         flash(_('AI-сервис не найден.'), 'danger')
         return redirect(url_for('index'))
-    for field in ('credentials', 'credentials_list', 'subscription', 'features', 'login_url', 'notes', 'documentation_url'):
+    for field in ('credentials', 'credentials_list', 'subscription', 'features', 'login_url', 'notes', 'documentation_url', 'preferred_oauth_method'):
         service.pop(field, None)
     save_ai_services(services)
     flash(_('Данные сервера очищены. Карточка сервиса сохранена.'), 'success')
@@ -1452,16 +1693,21 @@ def edit_service(service_id):
         service['service_type'] = request.form.get('service_type')
         service['provider'] = request.form.get('provider')
         service['login_url'] = request.form.get('login_url')
-        service['preferred_oauth_method'] = request.form.get('preferred_oauth_method')
-        
         # Обновление учетных данных
-        if 'credentials' not in service or not isinstance(service.get('credentials'), dict):
-            service['credentials'] = {}
-        service['credentials']['username'] = encrypt_data(request.form.get('username'))
-        if request.form.get('password'): # Обновляем пароль, только если он был введен
-            service['credentials']['password'] = encrypt_data(request.form.get('password'))
-        service['credentials']['additional_info'] = encrypt_data(request.form.get('additional_info'))
-        service['credentials_list'] = collect_extra_credentials(request.form, service.get('credentials_list', []))
+        if 'account_form_mode' in request.form or 'account_source[]' in request.form:
+            primary_credentials, credentials_list, preferred_oauth = collect_service_accounts(request.form, service)
+            service['credentials'] = primary_credentials
+            service['credentials_list'] = credentials_list
+            service['preferred_oauth_method'] = preferred_oauth
+        else:
+            service['preferred_oauth_method'] = request.form.get('preferred_oauth_method')
+            if 'credentials' not in service or not isinstance(service.get('credentials'), dict):
+                service['credentials'] = {}
+            service['credentials']['username'] = encrypt_data(request.form.get('username'))
+            if request.form.get('password'): # Обновляем пароль, только если он был введен
+                service['credentials']['password'] = encrypt_data(request.form.get('password'))
+            service['credentials']['additional_info'] = encrypt_data(request.form.get('additional_info'))
+            service['credentials_list'] = collect_extra_credentials(request.form, service.get('credentials_list', []))
 
         # Обновление подписки
         service['subscription'] = {
@@ -1487,7 +1733,10 @@ def edit_service(service_id):
         service['updated_at'] = datetime.now().isoformat()
         
         # Градиент
-        service['gradient_color'] = request.form.get('gradient_color', '#667eea')
+        raw_color = (request.form.get('gradient_color') or '#667eea').strip()
+        if not re.fullmatch(r'#[0-9a-fA-F]{6}', raw_color):
+            raw_color = '#667eea'
+        service['gradient_color'] = raw_color
         
         # Автоматическая генерация градиента
         base_rgb = [
@@ -1527,7 +1776,7 @@ def edit_service(service_id):
                 service['icon_filename'] = unique_filename
 
         save_ai_services(services)
-        flash('AI-сервис успешно обновлен!', 'success')
+        flash(_('AI-сервис успешно обновлен!'), 'success')
         return redirect(url_for('index', highlight_id=service['id']))
 
     # Для GET запроса
@@ -1569,7 +1818,7 @@ def edit_service(service_id):
             }
             print(f"✅ Использована встроенная схема")
     
-    return render_template('edit_service.html', service=decrypted_service, schema=schema)
+    return render_template('edit_service.html', service=decrypted_service, schema=schema, accounts=get_service_accounts(service))
 
 @app.route('/service/<service_id>/receipts/add', methods=['POST'])
 def add_receipt(service_id):

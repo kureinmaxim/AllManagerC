@@ -289,6 +289,114 @@ class UnificationTests(unittest.TestCase):
         response = self.client.get('/language/en?next=https://example.com')
         self.assertEqual(response.location, '/')
 
+    def test_unified_multi_account_create_promote_and_clear_password(self):
+        create_resp = self.client.post('/add', data=MultiDict([
+            ('name', 'ChatGPT Plus'),
+            ('provider', 'OpenAI'),
+            ('service_type', 'AI Writing Assistant'),
+            ('status', 'active'),
+            ('gradient_color', '#10a37f'),
+            ('account_form_mode', 'unified'),
+            ('account_primary_index', '0'),
+            ('account_source[]', 'new'),
+            ('account_label[]', 'Personal'),
+            ('account_login_method[]', 'google'),
+            ('account_login_method_custom[]', ''),
+            ('account_username[]', 'me@gmail.com'),
+            ('account_password[]', 'google-backup-pw'),
+            ('account_clear_password[]', '0'),
+            ('account_additional_info[]', '2FA in Google Auth'),
+            ('account_source[]', 'new'),
+            ('account_label[]', 'Work'),
+            ('account_login_method[]', 'password'),
+            ('account_login_method_custom[]', ''),
+            ('account_username[]', 'work@company.com'),
+            ('account_password[]', 'work-secret-123'),
+            ('account_clear_password[]', '0'),
+            ('account_additional_info[]', 'Team workspace'),
+            ('account_source[]', 'new'),
+            ('account_label[]', 'Bot'),
+            ('account_login_method[]', 'other'),
+            ('account_login_method_custom[]', 'Telegram'),
+            ('account_username[]', '@my_bot'),
+            ('account_password[]', 'bot-token-xyz'),
+            ('account_clear_password[]', '0'),
+            ('account_additional_info[]', 'API note'),
+        ]))
+        self.assertEqual(create_resp.status_code, 302)
+        service = self.load()[0]
+        self.assertEqual(service['preferred_oauth_method'], 'google')
+        self.assertEqual(service['credentials']['label'], 'Personal')
+        self.assertEqual(service['credentials']['login_method'], 'google')
+        self.assertEqual(service['credentials']['password_decrypted'], 'google-backup-pw')
+        self.assertEqual(len(service['credentials_list']), 2)
+        self.assertEqual(service['credentials_list'][0]['label'], 'Work')
+        self.assertEqual(service['credentials_list'][0]['login_method'], 'password')
+        self.assertEqual(service['credentials_list'][0]['password_decrypted'], 'work-secret-123')
+        self.assertEqual(service['credentials_list'][1]['login_method'], 'other')
+        self.assertEqual(service['credentials_list'][1]['login_method_custom'], 'Telegram')
+
+        # Card and edit form render all accounts and login methods cleanly
+        index_html = self.client.get('/').get_data(as_text=True)
+        for marker in ('Personal', 'Work', 'Bot', 'Google', 'Telegram', 'me@gmail.com', 'work@company.com'):
+            self.assertIn(marker, index_html)
+        edit_html = self.client.get(f"/edit/{service['id']}").get_data(as_text=True)
+        self.assertIn('account_form_mode', edit_html)
+        self.assertIn('Telegram', edit_html)
+
+        # Promote Work (extra:0) to Primary, leave passwords blank, and clear Personal's password
+        edit_resp = self.client.post(f"/edit/{service['id']}", data=MultiDict([
+            ('name', 'ChatGPT Plus'),
+            ('provider', 'OpenAI'),
+            ('service_type', 'AI Writing Assistant'),
+            ('status', 'active'),
+            ('gradient_color', '#10a37f'),
+            ('account_form_mode', 'unified'),
+            ('account_primary_index', '1'),
+            ('account_source[]', 'primary'),
+            ('account_label[]', 'Personal'),
+            ('account_login_method[]', 'google'),
+            ('account_login_method_custom[]', ''),
+            ('account_username[]', 'me@gmail.com'),
+            ('account_password[]', ''),
+            ('account_clear_password[]', '1'),
+            ('account_additional_info[]', '2FA in Google Auth'),
+            ('account_source[]', 'extra:0'),
+            ('account_label[]', 'Work'),
+            ('account_login_method[]', 'password'),
+            ('account_login_method_custom[]', ''),
+            ('account_username[]', 'work@company.com'),
+            ('account_password[]', ''),
+            ('account_clear_password[]', '0'),
+            ('account_additional_info[]', 'Team workspace updated'),
+        ]))
+        self.assertEqual(edit_resp.status_code, 302)
+        updated = self.load()[0]
+        self.assertEqual(updated['credentials']['label'], 'Work')
+        self.assertEqual(updated['credentials']['username_decrypted'], 'work@company.com')
+        self.assertEqual(updated['credentials']['password_decrypted'], 'work-secret-123')
+        self.assertEqual(updated['credentials']['additional_info_decrypted'], 'Team workspace updated')
+        self.assertEqual(updated['preferred_oauth_method'], '')
+        self.assertEqual(len(updated['credentials_list']), 1)
+        self.assertEqual(updated['credentials_list'][0]['label'], 'Personal')
+        self.assertEqual(updated['credentials_list'][0]['password_decrypted'], '')
+
+        # Ensure no plaintext secrets exist in the persisted encrypted vault
+        payload = self.m.fernet.decrypt((self.work / 'data/test.enc').read_bytes()).decode()
+        self.assertNotIn('work-secret-123', payload)
+        self.assertNotIn('_decrypted', payload)
+
+    def test_service_form_and_card_translations_are_complete(self):
+        for filename in ('_service_form.html', 'edit_service.html', 'add_service.html', 'card_content.html'):
+            source = (ROOT / 'templates' / filename).read_text(encoding='utf-8')
+            for call in self.m.app.jinja_env.parse(source).find_all(nodes.Call):
+                if isinstance(call.node, nodes.Name) and call.node.name == '_' and call.args:
+                    if isinstance(call.args[0], nodes.Const):
+                        key = call.args[0].value
+                        for language in ('en', 'zh'):
+                            with self.subTest(template=filename, language=language, key=key):
+                                self.assertTrue(self.m.app.extensions['translations'][language].get(key))
+
 
 if __name__ == '__main__':
     unittest.main()

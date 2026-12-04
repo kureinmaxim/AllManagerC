@@ -1,11 +1,11 @@
 {
   "SECRET_KEY_FILE": ".env",
   "app_info": {
-    "version": "6.0.6",
-    "release_date": "26.09.2026",
+    "version": "6.1.0",
+    "release_date": "04.12.2026",
     "developer": "Куреин М.Н.",
     "description": "Менеджер сервисов с шифрованием данных",
-    "last_updated": "2026-09-26"
+    "last_updated": "2026-12-04"
   },
   "service_urls": {
     "ip_check_api": "https://ipinfo.io/{ip}/json",

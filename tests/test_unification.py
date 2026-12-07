@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class UnificationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory()
+        cls.temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         cls.work = Path(cls.temp.name)
         cls.previous_cwd = Path.cwd()
         for name in ['app.py', 'app_version.py', 'runtime_paths.py', 'localization.py', 'ui_preferences.py', 'yubikey_auth.py', 'security_logger.py', 'ai_services_schema.json']:
@@ -50,6 +50,12 @@ class UnificationTests(unittest.TestCase):
         os.chdir(cls.previous_cwd)
         sys.path.remove(str(cls.work))
         cls.env.stop()
+        # Windows cannot delete files that are still open: close the security log first.
+        import logging
+        security = logging.getLogger('security')
+        for handler in security.handlers[:]:
+            handler.close()
+            security.removeHandler(handler)
         cls.temp.cleanup()
 
     def setUp(self):

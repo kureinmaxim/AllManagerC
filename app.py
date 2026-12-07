@@ -11,7 +11,27 @@ from flask import Flask, render_template, request, redirect, url_for, make_respo
 from dotenv import load_dotenv
 from cryptography.fernet import Fernet, InvalidToken
 from werkzeug.utils import secure_filename
-from werkzeug.serving import make_server
+from werkzeug.serving import ThreadedWSGIServer
+import socketserver
+
+
+class _LocalWSGIServer(ThreadedWSGIServer):
+    """Threaded server that binds without a reverse DNS lookup.
+
+    http.server.HTTPServer.server_bind() calls socket.getfqdn(host). On some Macs
+    (and on macOS CI runners) resolving 127.0.0.1 takes several seconds, so the
+    desktop window gave up waiting and opened a wrong address.
+    """
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
+
+
+def make_server(host, port, app, threaded=True):
+    return _LocalWSGIServer(host, port, app)
 import requests
 from urllib.parse import urlparse
 import copy
@@ -2931,7 +2951,7 @@ if __name__ == "__main__":
         flask_thread.start()
         
         # Ждём, пока сервер поднимется и задаст порт
-        for startup_attempt in range(100):
+        for startup_attempt in range(300):  # до 15 с на медленных машинах
             if SERVER_PORT:
                 break
             time.sleep(0.05)

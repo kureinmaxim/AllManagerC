@@ -12,7 +12,7 @@ from pathlib import Path
 def load_secret_key():
     """Загружает SECRET_KEY из .env файла"""
     try:
-        with open('.env', 'r') as f:
+        with open('.env', 'r', encoding='utf-8') as f:
             for line in f:
                 if line.startswith('SECRET_KEY='):
                     return line.split('=', 1)[1].strip()
@@ -130,7 +130,7 @@ from cryptography.fernet import Fernet
 
 def test_load():
     # Загружаем конфигурацию
-    with open('config.json', 'r') as f:
+    with open('config.json', 'r', encoding='utf-8') as f:
         config = json.load(f)
     
     active_file = config.get('active_data_file')
@@ -138,7 +138,7 @@ def test_load():
         return False, "Активный файл не найден"
     
     # Загружаем ключ
-    with open('.env', 'r') as f:
+    with open('.env', 'r', encoding='utf-8') as f:
         for line in f:
             if line.startswith('SECRET_KEY='):
                 secret_key = line.split('=', 1)[1].strip()

@@ -25,7 +25,7 @@ class VersionManagementTests(unittest.TestCase):
             shutil.copy2(ROOT / filename, self.root / filename)
         self.config = {'app_info': {'version': '1.2.3', 'developer': 'Test'},
                        'active_data_file': 'data/private.enc', 'security': {'dev_pin': 'test'}}
-        (self.root / 'config.json').write_text(json.dumps(self.config))
+        (self.root / 'config.json').write_text(json.dumps(self.config), encoding='utf-8')
         with contextlib.redirect_stdout(io.StringIO()):
             versions.synchronize(self.root)
 
@@ -35,7 +35,7 @@ class VersionManagementTests(unittest.TestCase):
 
     def test_check_detects_mismatch_and_sync_repairs_it(self):
         installer = self.root / 'AllManagerC.iss'
-        installer.write_text(installer.read_text().replace('1.2.3', '9.9.9'))
+        installer.write_text(installer.read_text(encoding='utf-8').replace('1.2.3', '9.9.9'), encoding='utf-8')
         before = installer.read_bytes()
         self.assertEqual(self.run_command('status'), 0)
         self.assertEqual(self.run_command('check'), 1)
@@ -68,7 +68,7 @@ class VersionManagementTests(unittest.TestCase):
         self.assertEqual(before, {p.name: p.read_bytes() for p in self.root.iterdir()})
 
     def test_missing_marker_fails_before_any_write(self):
-        (self.root / 'README_ru.md').write_text('No version badge\n')
+        (self.root / 'README_ru.md').write_text('No version badge\n', encoding='utf-8')
         before = {p.name: p.read_bytes() for p in self.root.iterdir()}
         self.assertEqual(self.run_command('set', '2.0.0'), 1)
         self.assertEqual(before, {p.name: p.read_bytes() for p in self.root.iterdir()})
@@ -84,7 +84,7 @@ class VersionManagementTests(unittest.TestCase):
         scripts.mkdir()
         shutil.copy2(ROOT / 'scripts/version.py', scripts / 'version.py')
         result = subprocess.run([sys.executable, str(scripts / 'version.py'), 'check'],
-                                cwd=scripts, capture_output=True, text=True)
+                                cwd=scripts, capture_output=True, text=True, encoding='utf-8', errors='replace')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 

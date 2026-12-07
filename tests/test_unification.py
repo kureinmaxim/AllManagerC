@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class UnificationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory()
+        cls.temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         cls.work = Path(cls.temp.name)
         cls.previous_cwd = Path.cwd()
         for name in ['app.py', 'app_version.py', 'runtime_paths.py', 'localization.py', 'ui_preferences.py', 'yubikey_auth.py', 'security_logger.py', 'ai_services_schema.json']:
@@ -32,9 +32,9 @@ class UnificationTests(unittest.TestCase):
         for name in ['templates', 'static', 'translations']:
             shutil.copytree(ROOT / name, cls.work / name)
         cls.key = Fernet.generate_key().decode()
-        (cls.work / '.env').write_text('SECRET_KEY=' + cls.key + '\n')
-        (cls.work / 'config.json').write_text(json.dumps({'app_info': {'version': 'test'}, 'active_data_file': 'data/test.enc'}))
-        (cls.work / 'yubikey_config.json').write_text('{"enabled": false, "keys": []}')
+        (cls.work / '.env').write_text('SECRET_KEY=' + cls.key + '\n', encoding='utf-8')
+        (cls.work / 'config.json').write_text(json.dumps({'app_info': {'version': 'test'}, 'active_data_file': 'data/test.enc'}), encoding='utf-8')
+        (cls.work / 'yubikey_config.json').write_text('{"enabled": false, "keys": []}', encoding='utf-8')
         cls.env = patch.dict(os.environ, {'SECRET_KEY': cls.key, 'YUBIKEY_STATIC_PASSWORDS': '', 'YUBIKEY_STATIC_PASSWORD': ''})
         cls.env.start()
         os.chdir(cls.work)
@@ -50,6 +50,12 @@ class UnificationTests(unittest.TestCase):
         os.chdir(cls.previous_cwd)
         sys.path.remove(str(cls.work))
         cls.env.stop()
+        # Windows cannot delete files that are still open: close the security log first.
+        import logging
+        security = logging.getLogger('security')
+        for handler in security.handlers[:]:
+            handler.close()
+            security.removeHandler(handler)
         cls.temp.cleanup()
 
     def setUp(self):
@@ -61,7 +67,7 @@ class UnificationTests(unittest.TestCase):
         self.m.yubikey_auth.enabled = False
         self.m.yubikey_auth.keys = []
         self.m.yubikey_auth.static_passwords = []
-        (self.work / '.env').write_text('SECRET_KEY=' + self.key + '\n')
+        (self.work / '.env').write_text('SECRET_KEY=' + self.key + '\n', encoding='utf-8')
         self.client = self.m.app.test_client()
         with self.m.app.test_request_context():
             self.m.save_ai_services([])
@@ -230,7 +236,7 @@ class UnificationTests(unittest.TestCase):
 
     def test_settings_help_about_catalogs_are_complete(self):
         for filename in ('layout.html', 'settings.html', 'help.html', 'about.html'):
-            source = (ROOT / 'templates' / filename).read_text()
+            source = (ROOT / 'templates' / filename).read_text(encoding='utf-8')
             for call in self.m.app.jinja_env.parse(source).find_all(nodes.Call):
                 if isinstance(call.node, nodes.Name) and call.node.name == '_':
                     key = call.args[0].value

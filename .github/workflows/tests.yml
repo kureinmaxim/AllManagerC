@@ -1,0 +1,53 @@
+name: Tests (Windows / macOS / Linux)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: ${{ matrix.os }} · Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install runtime dependencies
+        # pywebview without the Qt extra: tests import the module but never open a window.
+        run: python -m pip install Flask requests python-dotenv cryptography Werkzeug Jinja2 pywebview "yubico-client>=1.13.0"
+      - name: Version consistency
+        run: python scripts/version.py check
+      - name: Unit and regression tests
+        run: python -m unittest discover -s tests -v
+
+  notify-slack:
+    name: Slack notification
+    needs: tests
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+    steps:
+      - name: Post result to Slack (only when SLACK_WEBHOOK_URL secret is set)
+        if: env.SLACK_WEBHOOK_URL != ''
+        env:
+          RESULT: ${{ needs.tests.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REF: ${{ github.ref_name }}
+        run: |
+          if [ "$RESULT" = "success" ]; then icon="✅"; else icon="❌"; fi
+          text="$icon AllManagerC tests on $REF: $RESULT — $RUN_URL"
+          curl -sS -X POST -H 'Content-type: application/json' \
+            --data "$(python3 -c 'import json,sys; print(json.dumps({"text": sys.argv[1]}))' "$text")" \
+            "$SLACK_WEBHOOK_URL"

@@ -302,8 +302,7 @@ def inject_app_info():
     """Инжектирует информацию о приложении во все шаблоны."""
     return {'app_info': app.config.get('app_info', {})}
 
-# Ключ для flash-сообщений
-app.config['SECRET_KEY'] = os.getenv("FLASK_SECRET_KEY", "a-default-secret-key-for-flash")
+# Ключ сессии задаётся ниже, в _ensure_session_secret()
 
 # Устанавливаем пути относительно директории данных приложения
 app.config['UPLOAD_FOLDER'] = os.path.join(APP_DATA_DIR, 'uploads')
@@ -488,6 +487,29 @@ if not SECRET_KEY:
         SECRET_KEY = Fernet.generate_key().decode()
 
 fernet = Fernet(SECRET_KEY.encode())
+
+
+def _ensure_session_secret():
+    """Use FLASK_SECRET_KEY from the environment or create a random one beside SECRET_KEY.
+
+    The former fixed default allowed anyone to sign a session cookie that passes the
+    YubiKey check. The new value is appended to the same .env profile once.
+    """
+    value = os.getenv('FLASK_SECRET_KEY')
+    if value and value not in {'a-default-secret-key-for-flash', 'portable_app_key'}:
+        return value
+    value = os.urandom(32).hex()
+    try:
+        env_file = os.path.join(APP_DATA_DIR, '.env') if is_frozen else '.env'
+        with open(env_file, 'a', encoding='utf-8') as f:
+            f.write(f'\nFLASK_SECRET_KEY={value}\n')
+    except OSError as e:
+        print(f"⚠️ Не удалось сохранить FLASK_SECRET_KEY: {e}")
+    os.environ['FLASK_SECRET_KEY'] = value
+    return value
+
+
+app.config['SECRET_KEY'] = _ensure_session_secret()
 
 LOGIN_METHOD_CATALOG = {
     'password': {'label': 'Email / логин + пароль', 'icon': 'bi-key-fill', 'badge': 'method-password'},
@@ -883,8 +905,10 @@ def load_ai_services():
         return []
 
     try:
-        with open(active_file, 'rb') as f:
-            encrypted_data = f.read()
+        # Under the save lock: on Windows an open reader would block os.replace() in save.
+        with _SAVE_LOCK:
+            with open(active_file, 'rb') as f:
+                encrypted_data = f.read()
 
         if not encrypted_data:
             return []
@@ -993,6 +1017,25 @@ def load_ai_services():
         flash('Не удалось расшифровать файл данных. Проверьте ваш SECRET_KEY или целостность файла.', 'danger')
         return []
 
+_SAVE_LOCK = threading.RLock()
+
+
+@app.before_request
+def _serialize_data_changes():
+    """Run state-changing requests one at a time so load-modify-save cannot lose updates."""
+    from flask import g
+    if request.method not in ('GET', 'HEAD', 'OPTIONS'):
+        _SAVE_LOCK.acquire()
+        g._holds_save_lock = True
+
+
+@app.teardown_request
+def _release_data_lock(_exc=None):
+    from flask import g
+    if g.pop('_holds_save_lock', False):
+        _SAVE_LOCK.release()
+
+
 def save_ai_services(servers):
     """Шифрует и сохраняет полный список серверов в активный файл."""
     active_file = get_active_data_path()
@@ -1032,14 +1075,52 @@ def save_ai_services(servers):
         if 'payment_info' in server:
             server['payment_info'].pop('formatted_date', None)
 
-    try:
-        json_string = json.dumps(servers_to_save, ensure_ascii=False, indent=2)
-        encrypted_data = fernet.encrypt(json_string.encode('utf-8'))
-        
-        with open(active_file, 'wb') as f:
-            f.write(encrypted_data)
-    except Exception as e:
-        flash(f'Произошла ошибка при сохранении файла: {e}', 'danger')
+    with _SAVE_LOCK:
+        # Never replace a database that the current key cannot read: it may hold
+        # data under another key or be damaged, and overwriting it loses it for good.
+        try:
+            with open(active_file, 'rb') as f:
+                existing = f.read()
+        except FileNotFoundError:
+            existing = b''
+        if existing:
+            try:
+                fernet.decrypt(existing)
+            except Exception:
+                flash('Сохранение отменено: текущий файл данных не расшифровывается этим ключом '
+                      'или повреждён. Файл оставлен без изменений.', 'danger')
+                return False
+
+        try:
+            json_string = json.dumps(servers_to_save, ensure_ascii=False, indent=2)
+            encrypted_data = fernet.encrypt(json_string.encode('utf-8'))
+            if existing:
+                with open(active_file + '.bak', 'wb') as f:
+                    f.write(existing)
+            # Atomic replace: readers see either the old or the new file, never half of it.
+            tmp_path = f"{active_file}.tmp-{os.getpid()}-{threading.get_ident()}"
+            with open(tmp_path, 'wb') as f:
+                f.write(encrypted_data)
+                f.flush()
+                os.fsync(f.fileno())
+            # Windows: antivirus or backup tools may hold the file briefly.
+            for attempt in range(10):
+                try:
+                    os.replace(tmp_path, active_file)
+                    break
+                except PermissionError:
+                    if attempt == 9:
+                        raise
+                    time.sleep(0.1)
+            return True
+        except Exception as e:
+            try:
+                if 'tmp_path' in locals() and os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
+            flash(f'Произошла ошибка при сохранении файла: {e}', 'danger')
+            return False
 
 
 def re_encrypt_service_data(service, external_fernet, current_fernet):
@@ -1967,7 +2048,7 @@ def export_key():
         
         with open(key_path, 'w', encoding='utf-8') as f:
             f.write(f"SECRET_KEY={SECRET_KEY}\n")
-            f.write(f"FLASK_SECRET_KEY=portable_app_key\n")
+            f.write(f"FLASK_SECRET_KEY={os.urandom(32).hex()}\n")
         
         flash(_('✅ Ключ шифрования экспортирован как: %(value1)s в папку Downloads', value1=key_filename), 'success')
         
@@ -2004,7 +2085,7 @@ def export_package():
             zipf.write(active_file, f"servers_{timestamp}.enc")
             
             # Создаем и добавляем файл с ключом
-            env_content = f"SECRET_KEY={SECRET_KEY}\nFLASK_SECRET_KEY=portable_app_key\n"
+            env_content = f"SECRET_KEY={SECRET_KEY}\nFLASK_SECRET_KEY={os.urandom(32).hex()}\n"
             zipf.writestr("SECRET_KEY.env", env_content)
             
             # Добавляем загруженные файлы (если они есть)

@@ -496,7 +496,7 @@ if not SECRET_KEY:
             # Для разработки сохраняем в корне проекта
             env_file = '.env'
         
-        with open(env_file, 'a') as f:
+        with open(env_file, 'a', encoding='utf-8') as f:
             f.write(f'\nSECRET_KEY={new_key}\n')
         os.environ["SECRET_KEY"] = new_key
         
@@ -2458,7 +2458,7 @@ def change_main_key():
         env_lines = []
         
         if os.path.exists(env_file):
-            with open(env_file, 'r') as f:
+            with open(env_file, 'r', encoding='utf-8') as f:
                 env_lines = f.readlines()
         
         # Обновляем или добавляем SECRET_KEY
@@ -2473,13 +2473,13 @@ def change_main_key():
             env_lines.append(f'SECRET_KEY={new_key}\n')
         
         try:
-            with open(env_file, 'w') as f:
+            with open(env_file, 'w', encoding='utf-8') as f:
                 f.writelines(env_lines)
         except PermissionError:
             # Если не можем записать в основной файл, попробуем в пользовательской директории
             app_data_dir = get_app_data_dir()
             fallback_env_file = os.path.join(app_data_dir, '.env')
-            with open(fallback_env_file, 'w') as f:
+            with open(fallback_env_file, 'w', encoding='utf-8') as f:
                 f.writelines(env_lines)
         
         # Создаем новый зашифрованный файл с новым ключом
@@ -2517,13 +2517,13 @@ def change_main_key():
                     old_env_lines.append(line)
             
             try:
-                with open(env_file, 'w') as f:
+                with open(env_file, 'w', encoding='utf-8') as f:
                     f.writelines(old_env_lines)
             except PermissionError:
                 # Если не можем записать в основной файл, попробуем в пользовательской директории
                 app_data_dir = get_app_data_dir()
                 fallback_env_file = os.path.join(app_data_dir, '.env')
-                with open(fallback_env_file, 'w') as f:
+                with open(fallback_env_file, 'w', encoding='utf-8') as f:
                     f.writelines(old_env_lines)
             
             flash(_('Ошибка при перешифровке данных: %(value1)s. Изменения отменены.', value1=str(e)), 'danger')

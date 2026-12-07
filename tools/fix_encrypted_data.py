@@ -23,7 +23,7 @@ def load_config():
 def load_key_from_env():
     """Загружает текущий ключ из .env файла."""
     try:
-        with open('.env', 'r') as f:
+        with open('.env', 'r', encoding='utf-8') as f:
             for line in f:
                 if line.startswith('SECRET_KEY='):
                     return line.strip().split('=', 1)[1]

@@ -49,7 +49,7 @@ class DataSafetyTests(unittest.TestCase):
             shutil.copy2(ROOT / name, self.work / name)
         for name in DIRS:
             shutil.copytree(ROOT / name, self.work / name)
-        (self.work / 'yubikey_config.json').write_text('{"enabled": false, "keys": []}')
+        (self.work / 'yubikey_config.json').write_text('{"enabled": false, "keys": []}', encoding='utf-8')
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -58,8 +58,9 @@ class DataSafetyTests(unittest.TestCase):
         env = {k: v for k, v in os.environ.items()
                if k not in {'SECRET_KEY', 'FLASK_SECRET_KEY', 'DEV_PIN', 'DEVELOPER_PIN'}
                and not k.startswith('YUBIKEY')}
+        env['PYTHONIOENCODING'] = 'utf-8'
         result = subprocess.run([sys.executable, '-c', PRELUDE + textwrap.dedent(body)], cwd=self.work,
-                                env=env, capture_output=True, text=True, timeout=120)
+                                env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         lines = [l[7:] for l in result.stdout.splitlines() if l.startswith('RESULT ')]
         return json.loads(lines[-1]) if lines else {}
@@ -69,12 +70,12 @@ class DataSafetyTests(unittest.TestCase):
 
     def test_wrong_key_does_not_overwrite_database(self):
         self.run_app("add('one'); add('two')")
-        original_env = (self.work / '.env').read_text()
+        original_env = (self.work / '.env').read_text(encoding='utf-8')
         before = self.data_file().read_bytes()
-        (self.work / '.env').write_text('SECRET_KEY=' + Fernet.generate_key().decode() + '\n')
+        (self.work / '.env').write_text('SECRET_KEY=' + Fernet.generate_key().decode() + '\n', encoding='utf-8')
         self.run_app("add('written with another key')")
         self.assertEqual(self.data_file().read_bytes(), before)
-        (self.work / '.env').write_text(original_env)
+        (self.work / '.env').write_text(original_env, encoding='utf-8')
         self.assertEqual(self.run_app("out(n=len(services()))"), {'n': 2})
 
     def test_damaged_database_is_left_untouched(self):

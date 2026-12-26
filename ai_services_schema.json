@@ -1,9 +1,12 @@
 {
   "service_types": [
+    "AI Chatbot",
     "AI Development Tool",
     "AI Writing Assistant",
     "AI Image Generator",
     "AI Video Generator",
+    "AI Audio & Music",
+    "AI Search",
     "Media Platform",
     "Professional Network",
     "Cloud Service",

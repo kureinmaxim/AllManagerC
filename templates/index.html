@@ -1,7 +1,9 @@
 {% extends "layout.html" %}
 
+{% block main_class %}container-fluid service-board{% endblock %}
+
 {% block content %}
-<div class="container-fluid mt-4">
+<div class="mt-2">
     <!-- Блок для вывода flash-сообщений -->
     {% with messages = get_flashed_messages(with_categories=true) %}
         {% if messages %}
@@ -14,20 +16,22 @@
         {% endif %}
     {% endwith %}
 
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <div>
-            <h1>{{ _("Список AI-сервисов") }}</h1>
-        </div>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <h1 class="h2 mb-0">{{ _("Список AI-сервисов") }}</h1>
         <div class="d-flex gap-2">
-            <a href="{{ url_for('yubikey_setup') }}" class="btn btn-outline-warning">
-                <i class="bi bi-shield-lock me-1"></i> {{ _("Настроить YubiKey") }}
-            </a>
-            <a href="{{ url_for('add_service') }}" class="btn btn-primary">{{ _("Добавить AI-сервис") }}</a>
-            {% if servers %}
-            <button type="button" class="btn btn-outline-danger" onclick="showDeleteAllConfirm()">
-                <i class="bi bi-trash3 me-1"></i> {{ _("Удалить все сервисы") }}
-            </button>
-            {% endif %}
+            <a href="{{ url_for('add_service') }}" class="btn btn-primary"><i class="bi bi-plus-lg me-1"></i>{{ _("Добавить AI-сервис") }}</a>
+            <div class="dropdown">
+                <button type="button" class="btn btn-outline-secondary" data-bs-toggle="dropdown" aria-expanded="false" aria-label="{{ _("Ещё") }}" title="{{ _("Ещё") }}">
+                    <i class="bi bi-three-dots"></i>
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end">
+                    <li><a class="dropdown-item" href="{{ url_for('yubikey_setup') }}"><i class="bi bi-shield-lock me-2"></i>{{ _("Настроить YubiKey") }}</a></li>
+                    {% if servers %}
+                    <li><hr class="dropdown-divider"></li>
+                    <li><button type="button" class="dropdown-item text-danger" data-bs-toggle="modal" data-bs-target="#deleteAllModal"><i class="bi bi-trash3 me-2"></i>{{ _("Удалить все сервисы") }}</button></li>
+                    {% endif %}
+                </ul>
+            </div>
         </div>
     </div>
 
@@ -51,68 +55,81 @@
         </div>
     </div>
     {% elif servers %}
-    <div class="position-relative carousel-wrapper">
-      <button class="carousel-arrow carousel-arrow-left" onclick="carouselScroll('left')" aria-label="{{ _("Влево") }}">
-        <i class="bi bi-chevron-left"></i>
-      </button>
-      <div class="card-carousel-row" id="card-carousel-row">
+    <div class="service-toolbar mb-3" id="service-toolbar" role="search">
+        <div class="service-search">
+            <i class="bi bi-search" aria-hidden="true"></i>
+            <input type="search" class="form-control" id="filter-text" autocomplete="off" spellcheck="false" placeholder="{{ _("Название, провайдер, логин, заметка…") }}" aria-label="{{ _("Поиск сервисов") }}">
+        </div>
+        <select class="form-select" id="filter-type" aria-label="{{ _("Тип сервиса") }}">
+            <option value="">{{ _("Все типы") }}</option>
+            {% for value in filter_types %}<option value="{{ value|lower }}">{{ type_label(value) }}</option>{% endfor %}
+        </select>
+        <select class="form-select" id="filter-feature" aria-label="{{ _("Возможность") }}">
+            <option value="">{{ _("Все возможности") }}</option>
+            {% for value in filter_features %}<option value="{{ value|lower }}">{{ value }}</option>{% endfor %}
+        </select>
+        <select class="form-select" id="filter-status" aria-label="{{ _("Статус") }}">
+            <option value="">{{ _("Все статусы") }}</option>
+            {% for value, label in status_labels.items() %}<option value="{{ value }}">{{ _(label) }}</option>{% endfor %}
+            <option value="overdue">{{ _("Дата платежа прошла") }}</option>
+        </select>
+        <select class="form-select" id="sort-by" aria-label="{{ _("Сортировка") }}">
+            <option value="name">{{ _("По названию") }}</option>
+            <option value="type">{{ _("По типу") }}</option>
+            <option value="payment">{{ _("По дате платежа") }}</option>
+            <option value="price">{{ _("По цене в год") }}</option>
+            <option value="updated">{{ _("Недавно изменённые") }}</option>
+        </select>
+    </div>
+    <div class="d-flex align-items-center gap-2 mb-2 small text-muted">
+        <span id="filter-count" aria-live="polite"></span>
+        <button type="button" class="btn btn-link btn-sm p-0 d-none" id="filter-reset">{{ _("Сбросить фильтры") }}</button>
+    </div>
+    <div class="alert alert-danger d-none" id="board-error" role="alert"></div>
+    <div class="service-grid" id="service-grid">
         {% for server in servers %}
-          <div class="card card-carousel-card" id="carousel-card-{{ loop.index0 }}" data-service-id="{{ server.id }}">
+        {% set accounts = get_service_accounts(server) %}
+        {% set sub = server.subscription or {} %}
+        <article class="card service-card" data-service-id="{{ server.id }}"
+             data-name="{{ server.name or '' }}"
+             data-type="{{ (server.service_type or '')|lower }}"
+             data-type-label="{{ type_label(server.service_type) }}"
+             data-features='{{ feature_list(server)|map('lower')|list|tojson }}'
+             data-status="{{ server.status }}"
+             data-payment-state="{{ payment_state(server) }}"
+             data-payment="{{ sub.next_payment_date or '' }}"
+             data-price="{{ yearly_cost(sub) }}" data-currency="{{ sub.currency or 'USD' }}"
+             data-updated="{{ server.updated_at or '' }}"
+             data-search="{{ [server.name or '', server.provider or '', type_label(server.service_type), server.service_type or '', feature_list(server)|join(' '), accounts|map(attribute='label')|join(' '), accounts|map(attribute='username')|join(' '), sub.plan_name or '', server.notes or '', server.login_url or '']|join(' ') }}">
             {% include 'card_content.html' %}
-            <div class="card-stack-actions">
-                    <div class="d-flex justify-content-between align-items-center mt-3">
-                        <div class="d-flex gap-2">
-                            <a href="{{ url_for('edit_service', service_id=server.id) }}" class="btn btn-sm btn-outline-secondary">
-                                <i class="bi bi-pencil"></i> {{ _("Редактировать") }}
-                            </a>
-                            <form action="{{ url_for('clear_service', service_id=server.id) }}" method="post" onsubmit="return confirm({{ _("Очистить сохранённые данные этого сервера? Карточка останется.")|tojson|forceescape }});">
-                            <button type="submit" class="btn btn-sm btn-outline-warning">
-                                <i class="bi bi-eraser"></i> {{ _("Очистить") }}
-                                </button>
-                            </form>
-                        </div>
-                        <form action="{{ url_for('delete_service', service_id=server.id) }}" method="post" onsubmit="return confirm({{ _("Вы уверены, что хотите удалить этот AI-сервис?")|tojson|forceescape }});">
-                            <button type="submit" class="btn btn-sm btn-outline-danger">
-                                <i class="bi bi-trash"></i> {{ _("Удалить") }}
-                            </button>
-                        </form>
-                    </div>
+            <div class="service-card-actions">
+                <a href="{{ url_for('edit_service', service_id=server.id) }}" class="btn btn-sm btn-outline-primary flex-fill">
+                    <i class="bi bi-pencil me-1"></i>{{ _("Редактировать") }}
+                </a>
+                <div class="dropdown">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="dropdown" aria-expanded="false" aria-label="{{ _("Ещё") }}" title="{{ _("Ещё") }}"><i class="bi bi-three-dots"></i></button>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                        <li><form action="{{ url_for('clear_service', service_id=server.id) }}" method="post" onsubmit="return confirm({{ _("Очистить сохранённые данные этого сервера? Карточка останется.")|tojson|forceescape }});">
+                            <button type="submit" class="dropdown-item"><i class="bi bi-eraser me-2"></i>{{ _("Очистить") }}</button>
+                        </form></li>
+                        <li><form action="{{ url_for('delete_service', service_id=server.id) }}" method="post" onsubmit="return confirm({{ _("Вы уверены, что хотите удалить этот AI-сервис?")|tojson|forceescape }});">
+                            <button type="submit" class="dropdown-item text-danger"><i class="bi bi-trash me-2"></i>{{ _("Удалить") }}</button>
+                        </form></li>
+                    </ul>
                 </div>
             </div>
+        </article>
         {% endfor %}
-        </div>
-      <button class="carousel-arrow carousel-arrow-right" onclick="carouselScroll('right')" aria-label="{{ _("Вправо") }}">
-        <i class="bi bi-chevron-right"></i>
-      </button>
-      <div class="carousel-indicators" id="carousel-indicators">
-        {% for server in servers %}
-          <span class="carousel-indicator-dot{% if loop.index0 == 0 %} active{% endif %}" data-idx="{{ loop.index0 }}" data-dot-color="{{ server.gradient_color or '#667eea' }}"></span>
-        {% endfor %}
-      </div>
+    </div>
+    <div class="service-empty d-none" id="filter-empty">
+        <p class="mb-2">{{ _("Ничего не найдено.") }}</p>
+        <button type="button" class="btn btn-outline-primary btn-sm" id="filter-empty-reset">{{ _("Сбросить фильтры") }}</button>
     </div>
     {% else %}
     <div class="alert alert-info text-center" role="alert">
         {{ _("AI-сервисов пока нет.") }} <a href="{{ url_for('add_service') }}" class="alert-link">{{ _("Добавьте первый") }}</a> {{ _("или") }} <a href="{{ url_for('settings_page') }}" class="alert-link">{{ _("импортируйте данные") }}</a>.
     </div>
     {% endif %}
-</div>
-
-<!-- Modal для отображения информации IP -->
-<div class="modal fade" id="ipModal" tabindex="-1" aria-labelledby="ipModalLabel" aria-hidden="true">
-  <div class="modal-dialog">
-    <div class="modal-content">
-      <div class="modal-header">
-                <h5 class="modal-title" id="ipModalLabel">{{ _("Информация об IP-адресе") }}</h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-      </div>
-      <div class="modal-body">
-                <pre id="ipInfo">{{ _("Загрузка...") }}</pre>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _("Закрыть") }}</button>
-      </div>
-    </div>
-  </div>
 </div>
 
 <!-- Modal для подтверждения удаления всех сервисов -->
@@ -148,167 +165,166 @@
 {% endblock %}
 
 {% block scripts %}
+{% if servers %}
 <script>
-function showDeleteAllConfirm() {
-  const modal = new bootstrap.Modal(document.getElementById('deleteAllModal'));
-  modal.show();
-}
-
 document.addEventListener('DOMContentLoaded', function() {
-  let activeCardIndex = 0;
-  let ignoreScroll = false;
-
-  function setActiveCard(index) {
-    document.querySelectorAll('.card-carousel-card').forEach((card, idx) => {
-      if (idx === index) {
-        card.classList.add('active');
-      } else {
-        card.classList.remove('active');
-      }
-    });
-    updateIndicators();
-  }
-  function updateIndicators() {
-    const dots = document.querySelectorAll('.carousel-indicator-dot');
-    dots.forEach((dot, idx) => {
-      dot.classList.toggle('active', idx === activeCardIndex);
-    });
-  }
-  setActiveCard(activeCardIndex);
-  // Если фронт получил highlight_id в query-параметрах, проскроллим к соответствующему сервису
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const highlightId = params.get('highlight_id');
-    if (highlightId) {
-      const cards = Array.from(document.querySelectorAll('.card-carousel-card'));
-      const idx = cards.findIndex(c => String(c.getAttribute('data-service-id')) === String(highlightId));
-      if (idx >= 0) {
-        activeCardIndex = idx;
-        setActiveCard(activeCardIndex);
-        ignoreScroll = true;
-        cards[activeCardIndex].scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
-        setTimeout(() => { ignoreScroll = false; }, 300);
-        // Короткая подсветка карточки
-        cards[activeCardIndex].classList.add('border', 'border-3', 'border-primary');
-        setTimeout(() => {
-          cards[activeCardIndex]?.classList.remove('border-3', 'border-primary');
-        }, 1500);
-      }
-    }
-  } catch (e) {}
-  const carousel = document.getElementById('card-carousel-row');
-  const indicators = document.querySelectorAll('.carousel-indicator-dot');
-  if (carousel) {
-    carousel.addEventListener('scroll', function() {
-      if (ignoreScroll) return;
-      const cards = Array.from(document.querySelectorAll('.card-carousel-card'));
-      const carouselRect = carousel.getBoundingClientRect();
-      let minDist = Infinity, activeIdx = 0;
-      cards.forEach((card, idx) => {
-        const rect = card.getBoundingClientRect();
-        const cardCenter = rect.left + rect.width / 2;
-        const carouselCenter = carouselRect.left + carouselRect.width / 2;
-        const dist = Math.abs(cardCenter - carouselCenter);
-        if (dist < minDist) {
-          minDist = dist;
-          activeIdx = idx;
-        }
-      });
-      // Если прокрутили до самого конца вправо — явно делаем активной последнюю карточку
-      if (Math.abs(carousel.scrollLeft + carousel.offsetWidth - carousel.scrollWidth) < 2) {
-        activeIdx = cards.length - 1;
-      }
-      // Если прокрутили до самого начала — явно делаем активной первую карточку
-      if (carousel.scrollLeft === 0) {
-        activeIdx = 0;
-      }
-      setActiveCard(activeIdx);
-      activeCardIndex = activeIdx;
-    });
-    // wheel scroll горизонтально
-    carousel.addEventListener('wheel', function(e) {
-      if (e.deltaY !== 0) {
-        e.preventDefault();
-        carousel.scrollBy({ left: e.deltaY, behavior: 'smooth' });
-      }
-    }, { passive: false });
-  }
-  // Индикаторы кликабельны
-  indicators.forEach((dot, idx) => {
-    dot.addEventListener('click', () => {
-      activeCardIndex = idx;
-      setActiveCard(activeCardIndex);
-      ignoreScroll = true;
-      document.querySelectorAll('.card-carousel-card')[activeCardIndex].scrollIntoView({ behavior: 'smooth', inline: 'center', 'block': 'nearest' });
-      setTimeout(() => { ignoreScroll = false; }, 500);
-      updateIndicators();
-    });
-  });
-  window.carouselScroll = function(direction) {
-    const cards = document.querySelectorAll('.card-carousel-card');
-    if (direction === 'left' && activeCardIndex > 0) {
-      activeCardIndex--;
-    } else if (direction === 'right' && activeCardIndex < cards.length - 1) {
-      activeCardIndex++;
-    }
-    setActiveCard(activeCardIndex);
-    ignoreScroll = true;
-    cards[activeCardIndex].scrollIntoView({ behavior: 'smooth', 'inline': 'center', 'block': 'nearest' });
-    setTimeout(() => { ignoreScroll = false; }, 500);
+  const STORE = 'service-board';
+  const locale = document.documentElement.lang;
+  const grid = document.getElementById('service-grid');
+  const cards = [...grid.querySelectorAll('.service-card')];
+  const inputs = {
+    text: document.getElementById('filter-text'),
+    type: document.getElementById('filter-type'),
+    feature: document.getElementById('filter-feature'),
+    status: document.getElementById('filter-status'),
+    sort: document.getElementById('sort-by')
   };
-  document.querySelectorAll('.carousel-indicator-dot').forEach(dot => {
-    dot.style.background = dot.getAttribute('data-dot-color');
-  });
-  // Перемещение по стрелкам клавиатуры
+  const byName = (a, b) => a.dataset.name.localeCompare(b.dataset.name, locale, { sensitivity: 'base', numeric: true });
+  // Карточки без даты, типа или цены всегда в конце
+  const byText = key => (a, b) => (!a.dataset[key] - !b.dataset[key]) || a.dataset[key].localeCompare(b.dataset[key], locale) || byName(a, b);
+  const sorters = {
+    name: byName,
+    type: byText('typeLabel'),
+    payment: byText('payment'),
+    updated: (a, b) => b.dataset.updated.localeCompare(a.dataset.updated) || byName(a, b),
+    // Курсов валют в приложении нет, поэтому цены сравниваются внутри своей валюты
+    price: (a, b) => {
+      const pa = Number(a.dataset.price), pb = Number(b.dataset.price);
+      return (!pa - !pb) || a.dataset.currency.localeCompare(b.dataset.currency) || pb - pa || byName(a, b);
+    }
+  };
+
+  function matches(card) {
+    const d = card.dataset;
+    const haystack = d.search.toLowerCase();
+    const words = inputs.text.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const status = inputs.status.value;
+    return words.every(word => haystack.includes(word))
+      && (!inputs.type.value || d.type === inputs.type.value)
+      && (!inputs.feature.value || JSON.parse(d.features).includes(inputs.feature.value))
+      && (!status || (status === 'overdue' ? d.paymentState === 'overdue' : d.status === status));
+  }
+
+  function apply() {
+    let shown = 0;
+    cards.forEach(card => {
+      const visible = matches(card);
+      card.classList.toggle('d-none', !visible);
+      if (visible) shown++;
+    });
+    const filtered = ['text', 'type', 'feature', 'status'].some(key => inputs[key].value);
+    document.getElementById('filter-count').textContent =
+      {{ _("Показано")|tojson }} + ` ${shown} / ${cards.length}`;
+    document.getElementById('filter-reset').classList.toggle('d-none', !filtered);
+    document.getElementById('filter-empty').classList.toggle('d-none', shown > 0);
+    const state = {};
+    Object.entries(inputs).forEach(([key, el]) => { state[key] = el.value; });
+    try { sessionStorage.setItem(STORE, JSON.stringify(state)); } catch (_) {}
+  }
+
+  function sortCards() {
+    cards.sort(sorters[inputs.sort.value] || byName).forEach(card => grid.appendChild(card));
+  }
+
+  function reset() {
+    ['text', 'type', 'feature', 'status'].forEach(key => { inputs[key].value = ''; });
+    apply();
+  }
+
+  try {
+    Object.entries(JSON.parse(sessionStorage.getItem(STORE)) || {}).forEach(([key, value]) => {
+      const el = inputs[key];
+      if (el && (el.tagName !== 'SELECT' || [...el.options].some(o => o.value === value))) el.value = value;
+    });
+  } catch (_) {}
+
+  inputs.text.addEventListener('input', apply);
+  ['type', 'feature', 'status'].forEach(key => inputs[key].addEventListener('change', apply));
+  inputs.sort.addEventListener('change', () => { sortCards(); apply(); });
+  document.getElementById('filter-reset').addEventListener('click', reset);
+  document.getElementById('filter-empty-reset').addEventListener('click', reset);
+  sortCards();
+  apply();
+
+  // Вернулись из редактора: показать карточку, даже если её скрывает фильтр
+  const highlighted = cards.find(c => c.dataset.serviceId === new URLSearchParams(location.search).get('highlight_id'));
+  if (highlighted) {
+    if (highlighted.classList.contains('d-none')) reset();
+    highlighted.scrollIntoView({ block: 'center' });
+    highlighted.classList.add('is-highlighted');
+    setTimeout(() => highlighted.classList.remove('is-highlighted'), 1800);
+  }
+
   document.addEventListener('keydown', function(e) {
-    if (e.key === 'ArrowLeft') {
-      window.carouselScroll('left');
-    } else if (e.key === 'ArrowRight') {
-      window.carouselScroll('right');
+    const typing = e.target.closest('input, textarea, select') || document.querySelector('.modal.show');
+    if (((e.ctrlKey || e.metaKey) && e.code === 'KeyF') || (e.code === 'Slash' && !typing && !e.ctrlKey && !e.metaKey)) {
+      e.preventDefault();
+      inputs.text.focus();
+      inputs.text.select();
+    } else if (e.key === 'Escape' && e.target === inputs.text) {
+      inputs.text.value = '';
+      apply();
     }
   });
 
-  // Переключатель аккаунтов внутри карточки
-  document.addEventListener('click', function(e) {
+  // Статус и дата сохраняются сразу на карточке
+  const errorBox = document.getElementById('board-error');
+  grid.addEventListener('change', async function(e) {
+    const field = e.target.closest('[data-quick]');
+    if (!field) return;
+    const key = field.dataset.quick;
+    // Год, набранный не до конца (0002, 0020...), ещё не дата
+    if (key === 'next_payment_date' && field.value && Number(field.value.slice(0, 4)) < 2000) return;
+    const card = field.closest('.service-card');
+    const datasetKey = key === 'status' ? 'status' : 'payment';
+    try {
+      const data = await postJson(`/service/${card.dataset.serviceId}/quick`, { [key]: field.value });
+      card.dataset[datasetKey] = field.value;
+      card.dataset.paymentState = data.payment_state;
+      card.dataset.updated = data.updated_at;
+      if (key === 'status') field.dataset.status = field.value;
+      const dateField = card.querySelector('.quick-date');
+      dateField.classList.toggle('is-overdue', data.payment_state === 'overdue');
+      dateField.classList.toggle('is-soon', data.payment_state === 'soon');
+      errorBox.classList.add('d-none');
+      field.classList.add('is-saved');
+      setTimeout(() => field.classList.remove('is-saved'), 1200);
+    } catch (error) {
+      field.value = card.dataset[datasetKey];
+      errorBox.textContent = error.message;
+      errorBox.classList.remove('d-none');
+      errorBox.scrollIntoView({ block: 'nearest' });
+    }
+  });
+
+  grid.addEventListener('click', async function(e) {
+    // Переключатель аккаунтов внутри карточки
     const pill = e.target.closest('.account-filter-pill');
     if (pill) {
       const panel = pill.closest('.accounts-panel');
-      if (!panel) return;
-      const target = pill.getAttribute('data-filter');
       panel.querySelectorAll('.account-filter-pill').forEach(p => p.classList.toggle('active', p === pill));
       panel.querySelectorAll('.account-card-item').forEach(item => {
-        const show = target === 'all' || item.getAttribute('data-account-idx') === target;
-        item.classList.toggle('d-none', !show);
+        item.classList.toggle('d-none', pill.dataset.filter !== 'all' && item.dataset.accountIdx !== pill.dataset.filter);
       });
       return;
     }
 
-    // Показать/скрыть пароль прямо в строке аккаунта
-    const toggleBtn = e.target.closest('.toggle-inline-password-btn');
-    if (toggleBtn) {
-      const row = toggleBtn.closest('.account-field-row');
-      const valueEl = row ? row.querySelector('.account-secret-value') : null;
-      if (!valueEl) return;
-      const isShown = valueEl.getAttribute('data-revealed') === '1';
-      const icon = toggleBtn.querySelector('i');
-      if (isShown) {
-        valueEl.textContent = valueEl.getAttribute('data-masked') || '••••••••';
-        valueEl.setAttribute('data-revealed', '0');
-        valueEl.classList.remove('is-revealed');
-        if (icon) icon.className = 'bi bi-eye';
-        toggleBtn.title = toggleBtn.getAttribute('data-show-title') || '';
-      } else {
-        let secret = valueEl.getAttribute('data-secret') || '';
-        try { secret = JSON.parse(secret); } catch (_) {}
-        valueEl.textContent = secret;
-        valueEl.setAttribute('data-revealed', '1');
-        valueEl.classList.add('is-revealed');
-        if (icon) icon.className = 'bi bi-eye-slash';
-        toggleBtn.title = toggleBtn.getAttribute('data-hide-title') || '';
-      }
+    // Показать или скрыть пароль либо заметку
+    const toggle = e.target.closest('.toggle-inline-password-btn');
+    if (!toggle) return;
+    const valueEl = toggle.closest('.account-field-row').querySelector('.account-secret-value');
+    const show = !valueEl.classList.contains('is-revealed');
+    try {
+      valueEl.textContent = show ? await fetchSecret(valueEl, valueEl.dataset.field) : '••••••••';
+    } catch (error) {
+      valueEl.textContent = error.message;
       return;
     }
+    valueEl.classList.toggle('is-revealed', show);
+    toggle.querySelector('i').className = show ? 'bi bi-eye-slash' : 'bi bi-eye';
+    toggle.title = show ? toggle.dataset.hideTitle : toggle.dataset.showTitle;
   });
 });
 </script>
+{% endif %}
 {% endblock %}

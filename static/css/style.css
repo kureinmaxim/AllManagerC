@@ -180,167 +180,101 @@
     pointer-events: auto !important;
 }
 
-/* --- Эффект колоды карточек --- */
-.carousel-wrapper {
-  margin-bottom: 20px; /* Отступ для индикаторов */
-  position: relative; /* Необходимо для позиционирования индикаторов */
-  padding-bottom: 40px; /* Достаточно места для индикаторов и тени */
+/* --- Сетка карточек, поиск и фильтры --- */
+.service-board {
+  max-width: 1900px;
+  padding-left: 1.5rem;
+  padding-right: 1.5rem;
 }
-.card-carousel-row {
+.service-toolbar {
+  display: grid;
+  grid-template-columns: minmax(260px, 2fr) repeat(4, minmax(140px, 1fr));
+  gap: 0.6rem;
+}
+.service-search { position: relative; }
+.service-search .bi-search {
+  position: absolute;
+  left: 0.8rem;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0.6;
+  pointer-events: none;
+}
+.service-search .form-control { padding-left: 2.3rem; }
+@media (max-width: 1000px) {
+  .service-toolbar { grid-template-columns: 1fr 1fr; }
+  .service-search { grid-column: 1 / -1; }
+}
+.service-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+.service-card {
+  min-width: 0;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.service-card:hover { border-color: rgba(var(--bs-primary-rgb), 0.55); }
+.service-card.is-highlighted {
+  border-color: var(--bs-primary);
+  box-shadow: 0 0 0 3px rgba(var(--bs-primary-rgb), 0.45);
+}
+.service-card-actions {
   display: flex;
-  flex-direction: row;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: 32px;
-  overflow-x: auto;
+  gap: 0.5rem;
+  padding: 0 1rem 1rem;
+}
+.service-facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem 0.75rem;
+}
+.service-facts > div { min-width: 0; }
+.service-facts > .service-price { grid-column: 1 / -1; }
+.quick-field {
   width: 100%;
-  margin-bottom: 0;
-  padding: 30px 40px; /* Убрал лишний нижний отступ */
-  /* Скрываем скроллбар */
-  scrollbar-width: none; /* Firefox */
-  -ms-overflow-style: none;  /* IE и Edge */
+  min-width: 0;
+  height: 1.9rem;
+  padding: 0.1rem 0.3rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--bs-body-color);
+  background: transparent;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 6px;
+  cursor: pointer;
 }
-
-.card-carousel-row::-webkit-scrollbar {
-  display: none; /* Chrome, Safari, and Opera */
-}
-
-.card-carousel-card {
-  flex: 0 0 420px;
-  max-width: 90vw;
-  transition: transform 0.4s, box-shadow 0.4s, opacity 0.4s;
-  opacity: 0.95;
-  transform: scale(1);
-  z-index: 1;
-  margin-bottom: 0;
-}
-
-.card-carousel-card.active {
-  opacity: 1;
-  transform: scale(1.05);
-  z-index: 3;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.18);
+.quick-field:hover, .quick-field:focus { border-color: var(--bs-primary); }
+.quick-field.is-saved { border-color: #198754; box-shadow: 0 0 0 2px rgba(25, 135, 84, 0.35); }
+.quick-field option { background: var(--bs-tertiary-bg); color: var(--bs-body-color); }
+[data-bs-theme="dark"] .quick-date { color-scheme: dark; }
+.quick-date.is-overdue { border-color: #dc3545; }
+.quick-date.is-soon { border-color: #f59e0b; }
+.payment-note { display: none; font-weight: 600; }
+.quick-date.is-overdue ~ .payment-note-overdue { display: block; color: #dc3545 !important; }
+.quick-date.is-soon ~ .payment-note-soon { display: block; color: #b45309 !important; }
+[data-bs-theme="dark"] .quick-date.is-overdue ~ .payment-note-overdue { color: #f87171 !important; }
+[data-bs-theme="dark"] .quick-date.is-soon ~ .payment-note-soon { color: #fbbf24 !important; }
+.quick-status { border-left: 4px solid #6c757d; }
+.quick-status[data-status="active"] { border-left-color: #198754; }
+.quick-status[data-status="trial"] { border-left-color: #0dcaf0; }
+.quick-status[data-status="expired"] { border-left-color: #dc3545; }
+.quick-status[data-status="cancelled"] { border-left-color: #ffc107; }
+.service-empty {
+  padding: 3rem 1rem;
+  text-align: center;
+  border: 1.5px dashed var(--bs-border-color);
+  border-radius: 12px;
 }
 
 /* Убираем лишние отступы у .container */
 .container {
-  padding-bottom: 1rem !important; /* Возвращаем адекватный отступ */
-}
-.card-carousel-row {
-  min-height: unset !important;
-  height: auto !important;
-  margin-bottom: 0 !important;
-  padding-bottom: 30px !important; /* Небольшой отступ для тени */
-}
-.card-carousel-card {
-  height: auto;
-  opacity: 0.7;
-  transform: scale(0.95);
-  box-shadow: none;
-  transition: all 0.3s;
-}
-.card-carousel-card.active {
-  opacity: 1;
-  transform: scale(1.05);
-  box-shadow: 0 8px 32px rgba(0,0,0,0.18);
-  border: 2px solid #008060;
-  z-index: 3;
-}
-.card-stack-actions {
-  display: none;
-}
-.card-carousel-card.active .card-stack-actions {
-  display: block;
-}
-
-.carousel-arrow {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  background: rgba(40,40,40,0.85);
-  color: #fff;
-  border: none;
-  font-size: 2.5rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 2px 12px rgba(0,0,0,0.18);
-  z-index: 20;
-  cursor: pointer;
-  transition: background 0.2s, color 0.2s, box-shadow 0.2s;
-  opacity: 0.85;
-}
-.carousel-arrow:hover {
-  background: #008060;
-  color: #fff;
-  opacity: 1;
-}
-.carousel-arrow-left {
-  left: -32px;
-}
-.carousel-arrow-right {
-  right: -32px;
-}
-@media (max-width: 900px) {
-  .carousel-arrow-left { left: 0; }
-  .carousel-arrow-right { right: 0; }
-}
-
-.carousel-indicators {
-    position: absolute;
-    bottom: 10px; /* Позиционируем внизу обертки */
-    left: 50%;
-    transform: translateX(-50%); /* Центрируем */
-    display: flex;
-    justify-content: center;
-    gap: 10px;
-    margin: 0; /* Убираем лишние отступы */
-    padding: 0;
-    list-style: none;
-    z-index: 5; /* Над карточками */
-}
-.carousel-indicator-dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #888;
-  opacity: 0.4;
-  cursor: pointer;
-  transition: background 0.2s, opacity 0.2s;
-  border: 2px solid transparent;
-}
-.carousel-indicator-dot.active {
-  background: #008060;
-  opacity: 1;
-  border: 2px solid #fff;
+  padding-bottom: 1rem !important;
 }
 .card-body {
   padding-top: 0.75rem !important;
   padding-bottom: 0.75rem !important;
-}
-
-.card-carousel-card:not(.active) a,
-.card-carousel-card:not(.active) button,
-.card-carousel-card:not(.active) input,
-.card-carousel-card:not(.active) select,
-.card-carousel-card:not(.active) textarea,
-.card-carousel-card:not(.active) label {
-  pointer-events: none !important;
-  opacity: 0.6;
-  cursor: default !important;
-}
-.card-carousel-card.active a,
-.card-carousel-card.active button,
-.card-carousel-card.active input,
-.card-carousel-card.active select,
-.card-carousel-card.active textarea,
-.card-carousel-card.active label {
-  pointer-events: auto !important;
-  opacity: 1;
-  cursor: pointer;
 }
 
 .feature-item {
@@ -410,12 +344,7 @@ pre.additional-info-content {
     color: var(--bs-body-color);
     white-space: pre-wrap;
     word-wrap: break-word;
-    user-select: none; /* Отключаем выделение для неактивных карточек */
 }
-.card-carousel-card.active pre.additional-info-content {
-    user-select: text; /* Включаем выделение только для активной карточки */
-}
-
 .subscription-details {
     font-size: 0.9rem;
 }
@@ -830,13 +759,13 @@ pre.additional-info-content {
 
 .live-preview-header,
 .live-preview-header *,
-.card-carousel-card > .card-header,
-.card-carousel-card > .card-header h5,
-.card-carousel-card > .card-header small {
+.service-card > .card-header,
+.service-card > .card-header h2,
+.service-card > .card-header small {
     color: #ffffff !important;
 }
 
-.card-carousel-card > .card-header .badge.bg-light,
+.service-card > .card-header .badge.bg-light,
 .live-preview-header .preview-type-badge {
     color: #212529 !important;
     background-color: rgba(255, 255, 255, 0.92) !important;
@@ -1078,3 +1007,60 @@ pre.additional-info-content {
     line-height: 1.3;
     border-radius: 5px;
 }
+
+/* --- Короткая форма: сворачиваемые разделы, чипы возможностей --- */
+details.editor-section-card > summary {
+    list-style: none;
+    cursor: pointer;
+}
+details.editor-section-card > summary::-webkit-details-marker { display: none; }
+details.editor-section-card:not([open]) > summary { border-bottom: 0 !important; }
+.section-chevron { transition: transform 0.2s ease; }
+details[open] > summary .section-chevron { transform: rotate(90deg); }
+.section-summary {
+    max-width: 55%;
+    font-size: 0.82rem;
+    font-weight: 500;
+}
+details[open] > summary .section-summary { visibility: hidden; }
+.account-more > summary {
+    width: fit-content;
+    cursor: pointer;
+    font-size: 0.85rem;
+    color: var(--bs-link-color);
+}
+.feature-editor {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding: 0.4rem 0.6rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: 6px;
+}
+.feature-editor:focus-within { border-color: var(--bs-primary); }
+.feature-editor input {
+    flex: 1 1 160px;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    color: var(--bs-body-color);
+    background: transparent;
+}
+.feature-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.1rem 0.25rem 0.1rem 0.6rem;
+    font-size: 0.85rem;
+    border-radius: 999px;
+    border: 1px solid rgba(var(--bs-primary-rgb), 0.4);
+    background: rgba(var(--bs-primary-rgb), 0.14);
+}
+.feature-chip button {
+    padding: 0 0.3rem;
+    line-height: 1.2;
+    border: 0;
+    color: inherit;
+    background: transparent;
+}
+.feature-suggestions { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.5rem; }

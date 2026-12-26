@@ -129,6 +129,24 @@ class UnificationTests(unittest.TestCase):
         payload = self.m.fernet.decrypt(Path(self.m.get_active_data_path()).read_bytes()).decode()
         self.assertNotIn('_decrypted', payload)
 
+    def test_settings_page_leads_to_yubikey_setup(self):
+        auth = self.m.yubikey_auth
+        auth.keys = [{'client_id': '1', 'secret_key': 'dGVzdC1zZWNyZXQ=', 'name': 'Test', 'created_at': '2026-01-01T00:00:00'}]
+        auth.enabled = True
+        for path in ('/settings', '/yubikey/setup'):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 302)
+            self.assertTrue(response.location.endswith('/yubikey/login'))
+        with self.client.session_transaction() as session:
+            session['yubikey_authenticated'] = True
+        self.client.get('/language/ru')
+        page = self.client.get('/settings').get_data(as_text=True)
+        self.assertIn('id="sign-in-settings"', page)
+        self.assertIn('href="/yubikey/setup"', page)
+        self.assertIn('Настроено ключей: 1', page)
+        self.assertNotIn('dGVzdC1zZWNyZXQ=', page)
+        self.assertIn('href="/settings"', self.client.get('/yubikey/setup').get_data(as_text=True))
+
     def test_settings_routes_are_distinct(self):
         endpoints = {'change_main_key': '/settings/change-key', 'verify_key_data': '/settings/verify-key-data', 'generate_new_key': '/settings/generate-key'}
         for rule in self.m.app.url_map.iter_rules():

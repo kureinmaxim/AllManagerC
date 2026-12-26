@@ -695,5 +695,10 @@
   "PIN задан в файле .env (DEV_PIN). Измените его там.": "The PIN is set in the .env file (DEV_PIN). Change it there.",
   "Не удалось сохранить PIN": "Could not save the PIN",
   "Неверный PIN": "Wrong PIN",
-  "PIN не задан, стандартный PIN 1234 отключён. Войдите по YubiKey или добавьте в файл .env строку DEV_PIN=ваш-PIN и перезапустите приложение.": "No PIN is set and the default PIN 1234 is disabled. Sign in with a YubiKey, or add the line DEV_PIN=your-pin to the .env file and restart the app."
+  "PIN не задан, стандартный PIN 1234 отключён. Войдите по YubiKey или добавьте в файл .env строку DEV_PIN=ваш-PIN и перезапустите приложение.": "No PIN is set and the default PIN 1234 is disabled. Sign in with a YubiKey, or add the line DEV_PIN=your-pin to the .env file and restart the app.",
+  "Вход и YubiKey": "Sign-in and YubiKey",
+  "Защита входа включена": "Sign-in protection is on",
+  "Защита входа отключена": "Sign-in protection is off",
+  "Настроено ключей: %(count)s": "Keys set up: %(count)s",
+  "Назад к настройкам": "Back to settings"
 }

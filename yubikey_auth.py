@@ -1,4 +1,7 @@
+import hmac
 import json
+import math
+import os
 from pathlib import Path
 from flask import session, redirect, url_for, flash, request
 from yubico_client import Yubico
@@ -7,6 +10,10 @@ from datetime import datetime
 import socket
 import time
 import re
+from werkzeug.security import check_password_hash, generate_password_hash
+
+LEGACY_DEFAULT_PIN = '1234'
+MIN_PIN_LENGTH = 6
 
 # Кэш результата онлайна, чтобы не дёргать сеть слишком часто
 _LAST_ONLINE_TS = 0.0
@@ -244,91 +251,97 @@ class YubiKeyAuth:
             print(f"❌ Ошибка сохранения config.json: {e}")
             return False
 
-    def get_secret_pin(self) -> str:
-        try:
-            import os
-            env_pin = os.getenv('DEV_PIN') or os.getenv('DEVELOPER_PIN')
-            if env_pin and str(env_pin).strip():
-                return str(env_pin).strip()
-        except Exception:
-            pass
+    def _secret_pin(self):
+        """Configured PIN as (source, value), or (None, None).
+
+        There is no built-in PIN. The former default 1234 counts as "not configured"
+        wherever it comes from, including profiles created by older versions.
+        """
+        env_pin = (os.getenv('DEV_PIN') or os.getenv('DEVELOPER_PIN') or '').strip()
+        if env_pin:
+            return ('env', env_pin) if env_pin != LEGACY_DEFAULT_PIN else (None, None)
+        security = self._load_app_config().get('security')
+        security = security if isinstance(security, dict) else {}
+        stored = security.get('secret_pin')
+        stored = stored if isinstance(stored, dict) else {}
+        if stored.get('pin_hash'):
+            return 'hash', str(stored['pin_hash'])
+        plain = str(stored.get('current_pin') or security.get('dev_pin') or '').strip()
+        return ('plain', plain) if plain and plain != LEGACY_DEFAULT_PIN else (None, None)
+
+    def has_secret_pin(self) -> bool:
+        return self._secret_pin()[0] is not None
+
+    def _pin_matches(self, pin: str) -> bool:
+        source, value = self._secret_pin()
+        if source is None or not pin:
+            return False
+        if source == 'hash':
+            return check_password_hash(value, pin)
+        return hmac.compare_digest(value.encode(), pin.encode())
+
+    def _store_secret_pin(self, pin: str) -> bool:
         cfg = self._load_app_config()
-        sec = cfg.get('security') or {}
-        pin = sec.get('secret_pin', {}).get('current_pin') if isinstance(sec.get('secret_pin'), dict) else None
-        if not pin:
-            # fallback на security.dev_pin или '1234'
-            pin = sec.get('dev_pin') or '1234'
-        return str(pin)
+        security = cfg.get('security') if isinstance(cfg.get('security'), dict) else {}
+        security.pop('dev_pin', None)
+        security['secret_pin'] = {
+            'pin_hash': generate_password_hash(pin, method='pbkdf2:sha256'),
+            'updated_at': datetime.now().isoformat()
+        }
+        cfg['security'] = security
+        return self._save_app_config(cfg)
+
+    def _register_pin_failure(self) -> str:
+        """Three misses start a block; each following block lasts twice as long, up to 15 minutes."""
+        self.secret_login_attempts += 1
+        if self.secret_login_attempts < 3:
+            return 'Неверный PIN'
+        self.secret_login_attempts = 0
+        self.secret_login_blocked_until = time.time() + self.secret_login_block_duration
+        self.secret_login_block_duration = min(self.secret_login_block_duration * 2, 900)
+        return 'Слишком много попыток. Временная блокировка.'
+
+    def _reset_pin_failures(self):
+        self.secret_login_attempts = 0
+        self.secret_login_blocked_until = 0
+        self.secret_login_block_duration = 30
 
     def change_secret_pin(self, old_pin: str, new_pin: str):
-        try:
-            current = self.get_secret_pin()
-            if str(old_pin) != str(current):
-                return False, 'Старый PIN неверен'
-            cfg = self._load_app_config()
-            if 'security' not in cfg or not isinstance(cfg.get('security'), dict):
-                cfg['security'] = {}
-            # Обновляем новую структуру
-            cfg['security']['secret_pin'] = {
-                'current_pin': str(new_pin),
-                'updated_at': datetime.now().isoformat()
-            }
-            # Удаляем устаревший dev_pin, чтобы не путал
-            if 'dev_pin' in cfg['security']:
-                cfg['security'].pop('dev_pin', None)
-            ok = self._save_app_config(cfg)
-            if not ok:
-                return False, 'Не удалось сохранить PIN'
-            # Сбросить попытки после смены
-            self.secret_login_attempts = 0
-            self.secret_login_blocked_until = 0
-            return True, 'PIN изменён'
-        except Exception as e:
-            return False, f'Ошибка: {e}'
-
-    def is_secret_login_blocked(self) -> bool:
-        try:
-            import time
-            return time.time() < float(self.secret_login_blocked_until or 0)
-        except Exception:
-            return False
+        """Set the PIN. The caller checks that the user is signed in."""
+        if self.get_secret_login_block_remaining():
+            return False, 'Слишком много попыток. Временная блокировка.'
+        source, _value = self._secret_pin()
+        if source == 'env' or os.getenv('DEV_PIN') or os.getenv('DEVELOPER_PIN'):
+            return False, 'PIN задан в файле .env (DEV_PIN). Измените его там.'
+        if source and not self._pin_matches(old_pin):
+            return False, self._register_pin_failure()
+        if len(new_pin) < MIN_PIN_LENGTH:
+            return False, 'PIN минимум 6 символов'
+        if not self._store_secret_pin(new_pin):
+            return False, 'Не удалось сохранить PIN'
+        self._reset_pin_failures()
+        return True, 'PIN изменён'
 
     def get_secret_login_block_remaining(self) -> int:
-        try:
-            import time
-            remaining = int((self.secret_login_blocked_until or 0) - time.time())
-            return max(0, remaining)
-        except Exception:
-            return 0
-
-    def block_secret_login(self):
-        try:
-            import time
-            self.secret_login_blocked_until = time.time() + int(self.secret_login_block_duration)
-        except Exception:
-            pass
+        return max(0, math.ceil(self.secret_login_blocked_until - time.time()))
 
     def secret_authenticate(self, pin: str):
-        try:
-            if self.is_secret_login_blocked():
-                return False, f"Блокировка {self.get_secret_login_block_remaining()} сек"
-            if not pin:
-                return False, 'Введите PIN'
-            if str(pin).strip() == str(self.get_secret_pin()).strip():
-                self.secret_login_attempts = 0
-                session['yubikey_authenticated'] = True
-                return True, 'Успех'
-            # Неверный PIN
-            self.secret_login_attempts += 1
-            if self.secret_login_attempts >= 3:
-                self.block_secret_login()
-                self.secret_login_attempts = 0
-                return False, 'Слишком много попыток. Временная блокировка.'
-            return False, 'Неверный PIN'
-        except Exception as e:
-            return False, f'Ошибка аутентификации: {e}'
+        if self.get_secret_login_block_remaining():
+            return False, 'Слишком много попыток. Временная блокировка.'
+        source, _value = self._secret_pin()
+        if source is None:
+            return False, ('PIN не задан, стандартный PIN 1234 отключён. Войдите по YubiKey '
+                           'или добавьте в файл .env строку DEV_PIN=ваш-PIN и перезапустите приложение.')
+        if not pin:
+            return False, 'Введите PIN-код'
+        if not self._pin_matches(pin):
+            return False, self._register_pin_failure()
+        self._reset_pin_failures()
+        if source == 'plain':
+            self._store_secret_pin(pin)  # старые профили хранили PIN открытым текстом
+        session['yubikey_authenticated'] = True
+        return True, 'Успех'
 
-    
     def is_authenticated(self):
         """Проверяет, аутентифицирован ли пользователь с улучшенной обработкой ошибок."""
         try:

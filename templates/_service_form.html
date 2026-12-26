@@ -35,14 +35,9 @@
                 {% endif %}
             </h1>
         </div>
-        <nav class="editor-section-nav d-flex flex-wrap gap-2" aria-label="{{ _("Разделы формы") }}">
-            <a class="editor-nav-pill" href="#section-basic"><i class="bi bi-info-circle me-1"></i>{{ _("Основное") }}</a>
-            <a class="editor-nav-pill active" href="#section-accounts"><i class="bi bi-people me-1"></i>{{ _("Аккаунты и вход") }}</a>
-            <a class="editor-nav-pill" href="#section-subscription"><i class="bi bi-credit-card me-1"></i>{{ _("Подписка") }}</a>
-            <a class="editor-nav-pill" href="#section-appearance"><i class="bi bi-palette me-1"></i>{{ _("Оформление") }}</a>
-        </nav>
     </div>
 
+    <div class="alert alert-danger d-none" id="form-error" role="alert"></div>
     <form action="{{ form_action }}" method="post" enctype="multipart/form-data" id="service-editor-form">
         <input type="hidden" name="account_form_mode" value="unified">
         <input type="hidden" name="account_primary_index" id="account_primary_index" value="0">
@@ -58,7 +53,7 @@
                             <span class="editor-section-icon"><i class="bi bi-grid-1x2"></i></span>
                             <div>
                                 <h2 class="h6 mb-0">{{ _("Основная информация") }}</h2>
-                                <small class="text-muted">{{ _("Название, тип сервиса и ссылки для быстрого перехода") }}</small>
+                                <small class="text-muted">{{ _("Название, тип и ссылка для входа. Остальное можно заполнить позже.") }}</small>
                             </div>
                         </div>
                     </div>
@@ -69,52 +64,24 @@
                                 <input type="text" class="form-control" id="name" name="name" value="{{ svc.name if is_edit else '' }}" required placeholder="{{ _("Например, ChatGPT Plus") }}">
                             </div>
                             <div class="col-md-6">
-                                <label for="provider" class="form-label">{{ _("Провайдер") }}</label>
-                                <input type="text" class="form-control" id="provider" name="provider" value="{{ svc.provider if is_edit else '' }}" placeholder="{{ _("Например, OpenAI") }}">
-                            </div>
-                            <div class="col-md-6">
                                 <label for="service_type" class="form-label">{{ _("Тип сервиса") }} <span class="text-danger">*</span></label>
-                                {% set current_type = svc.service_type if is_edit else '' %}
-                                {% set schema_types = schema.service_types if schema and schema.service_types else [
-                                    'AI Development Tool', 'AI Writing Assistant', 'AI Image Generator',
-                                    'AI Video Generator', 'Media Platform', 'Professional Network',
-                                    'Cloud Service', 'Productivity Tool'
-                                ] %}
+                                {% set current_type = svc.service_type or '' %}
                                 <select class="form-select" id="service_type" name="service_type" required>
-                                    {% if not is_edit %}
+                                    {% if not current_type %}
                                         <option value="">{{ _("Выберите тип") }}</option>
                                     {% endif %}
-                                    {% for service_type in schema_types %}
-                                        <option value="{{ service_type }}" {% if current_type == service_type %}selected{% endif %}>{{ service_type }}</option>
+                                    {% for value in service_types %}
+                                        <option value="{{ value }}" {% if current_type|lower == value|lower %}selected{% endif %}>{{ type_label(value) }}</option>
                                     {% endfor %}
-                                    {% if is_edit and current_type and current_type not in schema_types %}
-                                        <option value="{{ current_type }}" selected>{{ current_type }}</option>
-                                    {% endif %}
+                                    <option value="__custom__">{{ _("Свой тип…") }}</option>
                                 </select>
+                                <input type="text" class="form-control mt-2 d-none" id="service_type_custom" name="service_type_custom" maxlength="60" placeholder="{{ _("Например, Переводчик") }}" aria-label="{{ _("Название своего типа") }}">
                             </div>
-                            <div class="col-md-6">
-                                <label for="status" class="form-label">{{ _("Статус") }}</label>
-                                {% set current_status = svc.status if is_edit and svc.status else 'active' %}
-                                <select class="form-select" id="status" name="status">
-                                    <option value="active" {% if current_status == 'active' %}selected{% endif %}>{{ _("Активен") }}</option>
-                                    <option value="inactive" {% if current_status == 'inactive' %}selected{% endif %}>{{ _("Неактивен") }}</option>
-                                    <option value="trial" {% if current_status == 'trial' %}selected{% endif %}>{{ _("Пробная версия") }}</option>
-                                    <option value="expired" {% if current_status == 'expired' %}selected{% endif %}>{{ _("Истёк") }}</option>
-                                    <option value="cancelled" {% if current_status == 'cancelled' %}selected{% endif %}>{{ _("Отменён") }}</option>
-                                </select>
-                            </div>
-                            <div class="col-md-6">
+                            <div class="col-12">
                                 <label for="login_url" class="form-label">{{ _("URL для входа") }}</label>
                                 <div class="input-group">
                                     <span class="input-group-text"><i class="bi bi-box-arrow-in-right"></i></span>
                                     <input type="url" class="form-control" id="login_url" name="login_url" value="{{ svc.login_url if is_edit and svc.login_url else '' }}" placeholder="https://chatgpt.com/login">
-                                </div>
-                            </div>
-                            <div class="col-md-6">
-                                <label for="dashboard_url" class="form-label">{{ _("URL панели управления") }}</label>
-                                <div class="input-group">
-                                    <span class="input-group-text"><i class="bi bi-speedometer2"></i></span>
-                                    <input type="url" class="form-control" id="dashboard_url" name="dashboard_url" value="{{ cab.dashboard_url if cab.dashboard_url else '' }}" placeholder="https://platform.openai.com/dashboard">
                                 </div>
                             </div>
                         </div>
@@ -165,11 +132,7 @@
 
                                 <div class="account-editor-card-body">
                                     <div class="row g-3">
-                                        <div class="col-md-6">
-                                            <label class="form-label">{{ _("Метка аккаунта") }}</label>
-                                            <input type="text" class="form-control account-label-input" name="account_label[]" value="{{ acc.label }}" placeholder="{{ _("Личный, Рабочий, Командный...") }}">
-                                        </div>
-                                        <div class="col-md-6">
+                                        <div class="col-12">
                                             <label class="form-label">{{ _("Способ входа") }}</label>
                                             <select class="form-select account-method-select" name="account_login_method[]">
                                                 <option value="">{{ _("Не указан") }}</option>
@@ -216,10 +179,19 @@
                                             </div>
                                             {% endif %}
                                         </div>
-                                        <div class="col-12">
+                                        <details class="col-12 account-more"{% if acc.label or acc.additional_info %} open{% endif %}>
+                                            <summary>{{ _("Метка и заметка для входа") }}</summary>
+                                            <div class="row g-3 mt-0">
+                                            <div class="col-md-6">
+                                            <label class="form-label">{{ _("Метка аккаунта") }}</label>
+                                            <input type="text" class="form-control account-label-input" name="account_label[]" value="{{ acc.label }}" placeholder="{{ _("Личный, Рабочий, Командный...") }}">
+                                        </div>
+                                            <div class="col-12">
                                             <label class="form-label">{{ _("Дополнительная информация для входа") }}</label>
                                             <textarea class="form-control account-info-input" name="account_additional_info[]" rows="2" placeholder="{{ _("2FA, резервные коды, API-ключ, подсказка по входу...") }}">{{ acc.additional_info }}</textarea>
                                         </div>
+                                            </div>
+                                        </details>
                                     </div>
                                 </div>
                             </div>
@@ -266,11 +238,7 @@
 
                         <div class="account-editor-card-body">
                             <div class="row g-3">
-                                <div class="col-md-6">
-                                    <label class="form-label">{{ _("Метка аккаунта") }}</label>
-                                    <input type="text" class="form-control account-label-input" name="account_label[]" value="" placeholder="{{ _("Личный, Рабочий, Командный...") }}">
-                                </div>
-                                <div class="col-md-6">
+                                <div class="col-12">
                                     <label class="form-label">{{ _("Способ входа") }}</label>
                                     <select class="form-select account-method-select" name="account_login_method[]">
                                         <option value="">{{ _("Не указан") }}</option>
@@ -299,27 +267,37 @@
                                         </button>
                                     </div>
                                 </div>
-                                <div class="col-12">
+                                <details class="col-12 account-more">
+                                    <summary>{{ _("Метка и заметка для входа") }}</summary>
+                                    <div class="row g-3 mt-0">
+                                    <div class="col-md-6">
+                                    <label class="form-label">{{ _("Метка аккаунта") }}</label>
+                                    <input type="text" class="form-control account-label-input" name="account_label[]" value="" placeholder="{{ _("Личный, Рабочий, Командный...") }}">
+                                </div>
+                                    <div class="col-12">
                                     <label class="form-label">{{ _("Дополнительная информация для входа") }}</label>
                                     <textarea class="form-control account-info-input" name="account_additional_info[]" rows="2" placeholder="{{ _("2FA, резервные коды, API-ключ, подсказка по входу...") }}"></textarea>
                                 </div>
+                                    </div>
+                                </details>
                             </div>
                         </div>
                     </div>
                 </template>
 
                 <!-- 3. Подписка и оплата -->
-                <section class="card editor-section-card mb-4" id="section-subscription">
-                    <div class="card-header editor-section-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-                        <div class="d-flex align-items-center gap-2">
+                <details class="card editor-section-card mb-3" id="section-subscription">
+                    <summary class="card-header editor-section-header d-flex justify-content-between align-items-center gap-2">
+                        <div class="d-flex align-items-center gap-2 min-w-0">
                             <span class="editor-section-icon"><i class="bi bi-credit-card"></i></span>
                             <div>
                                 <h2 class="h6 mb-0">{{ _("Подписка и оплата") }}</h2>
                                 <small class="text-muted">{{ _("Тариф, периодичность списаний и дата следующего платежа") }}</small>
                             </div>
                         </div>
-                        <span class="badge text-bg-light border yearly-cost-pill d-none" id="yearly-cost-pill"></span>
-                    </div>
+                        <span class="section-summary text-truncate ms-auto" data-summary-for="section-subscription"></span>
+                        <i class="bi bi-chevron-right section-chevron"></i>
+                    </summary>
                     <div class="card-body">
                         <div class="row g-3">
                             <div class="col-md-6">
@@ -327,8 +305,9 @@
                                 <input type="text" class="form-control" id="plan_name" name="plan_name" value="{{ sub.plan_name if sub.plan_name else '' }}" placeholder="Pro Plan, Plus, Premium">
                             </div>
                             <div class="col-md-6">
-                                <label for="cost_monthly" class="form-label">{{ _("Стоимость в месяц") }}</label>
-                                <input type="number" step="0.01" class="form-control" id="cost_monthly" name="cost_monthly" value="{{ sub.cost_monthly if is_edit and sub.cost_monthly is not none else '' }}" placeholder="20.00">
+                                <label for="cost_monthly" class="form-label">{{ _("Стоимость за период") }}</label>
+                                <input type="number" step="0.01" min="0" class="form-control" id="cost_monthly" name="cost_monthly" value="{{ sub.cost_monthly or '' }}" placeholder="20.00">
+                                <small class="form-text d-none" id="yearly-cost-pill"></small>
                             </div>
                             <div class="col-md-4">
                                 <label for="currency" class="form-label">{{ _("Валюта") }}</label>
@@ -360,7 +339,7 @@
                             </div>
                             <div class="col-md-6 d-flex align-items-end">
                                 <div class="form-check form-switch mb-2">
-                                    <input class="form-check-input" type="checkbox" role="switch" id="auto_renewal" name="auto_renewal" {% if (is_edit and sub.auto_renewal) or (not is_edit) %}checked{% endif %}>
+                                    <input class="form-check-input" type="checkbox" role="switch" id="auto_renewal" name="auto_renewal" {% if sub.auto_renewal or not is_edit %}checked{% endif %}>
                                     <label class="form-check-label" for="auto_renewal">{{ _("Автопродление") }}</label>
                                 </div>
                             </div>
@@ -370,19 +349,81 @@
                             </div>
                         </div>
                     </div>
-                </section>
+                </details>
 
-                <!-- 4. Оформление, возможности и заметки -->
-                <section class="card editor-section-card mb-4" id="section-appearance">
-                    <div class="card-header editor-section-header">
-                        <div class="d-flex align-items-center gap-2">
-                            <span class="editor-section-icon"><i class="bi bi-palette"></i></span>
+                <!-- 4. Подробности -->
+                <details class="card editor-section-card mb-3" id="section-details">
+                    <summary class="card-header editor-section-header d-flex justify-content-between align-items-center gap-2">
+                        <div class="d-flex align-items-center gap-2 min-w-0">
+                            <span class="editor-section-icon"><i class="bi bi-card-list"></i></span>
                             <div>
-                                <h2 class="h6 mb-0">{{ _("Оформление и заметки") }}</h2>
-                                <small class="text-muted">{{ _("Цвет шапки, иконка, теги возможностей и общие заметки") }}</small>
+                                <h2 class="h6 mb-0">{{ _("Подробности") }}</h2>
+                                <small class="text-muted">{{ _("Возможности, провайдер, статус, панель управления и заметки") }}</small>
+                            </div>
+                        </div>
+                        <span class="section-summary text-truncate ms-auto" data-summary-for="section-details"></span>
+                        <i class="bi bi-chevron-right section-chevron"></i>
+                    </summary>
+                    <div class="card-body">
+                        <div class="row g-3">
+                            <div class="col-12">
+                                <label for="feature-input" class="form-label">{{ _("Возможности") }}</label>
+                                <input type="hidden" id="features" name="features" value="{{ (svc.features or [])|join(', ') }}">
+                                <div class="feature-editor" id="feature-editor">
+                                    <input type="text" id="feature-input" list="feature-options" autocomplete="off" placeholder="{{ _("Введите и нажмите Enter") }}">
+                                </div>
+                                <datalist id="feature-options">
+                                    {% for value in feature_suggestions %}<option value="{{ value }}"></option>{% endfor %}
+                                </datalist>
+                                <div class="feature-suggestions" id="feature-suggestions" data-items='{{ feature_suggestions|tojson }}'></div>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="provider" class="form-label">{{ _("Провайдер") }}</label>
+                                <input type="text" class="form-control" id="provider" name="provider" value="{{ svc.provider if is_edit else '' }}" placeholder="{{ _("Например, OpenAI") }}">
+                            </div>
+                            <div class="col-md-6">
+                                <label for="status" class="form-label">{{ _("Статус") }}</label>
+                                {% set current_status = svc.status if is_edit and svc.status else 'active' %}
+                                <select class="form-select" id="status" name="status">
+                                    <option value="active" {% if current_status == 'active' %}selected{% endif %}>{{ _("Активен") }}</option>
+                                    <option value="inactive" {% if current_status == 'inactive' %}selected{% endif %}>{{ _("Неактивен") }}</option>
+                                    <option value="trial" {% if current_status == 'trial' %}selected{% endif %}>{{ _("Пробная версия") }}</option>
+                                    <option value="expired" {% if current_status == 'expired' %}selected{% endif %}>{{ _("Истёк") }}</option>
+                                    <option value="cancelled" {% if current_status == 'cancelled' %}selected{% endif %}>{{ _("Отменён") }}</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="dashboard_url" class="form-label">{{ _("URL панели управления") }}</label>
+                                <div class="input-group">
+                                    <span class="input-group-text"><i class="bi bi-speedometer2"></i></span>
+                                    <input type="url" class="form-control" id="dashboard_url" name="dashboard_url" value="{{ cab.dashboard_url if cab.dashboard_url else '' }}" placeholder="https://platform.openai.com/dashboard">
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="account_email" class="form-label">{{ _("Email аккаунта") }} <small class="text-muted">({{ _("кабинет / биллинг") }})</small></label>
+                                <input type="email" class="form-control" id="account_email" name="account_email" value="{{ cab.account_email if cab.account_email else '' }}" placeholder="billing@example.com">
+                            </div>
+                            <div class="col-12">
+                                <label for="notes" class="form-label">{{ _("Дополнительная информация") }}</label>
+                                <textarea class="form-control" id="notes" name="notes" rows="3" placeholder="{{ _("Общие заметки, особенности использования, полезные ссылки") }}">{{ svc.notes if is_edit and svc.notes else '' }}</textarea>
                             </div>
                         </div>
                     </div>
+                </details>
+
+                <!-- 5. Оформление -->
+                <details class="card editor-section-card mb-3" id="section-appearance">
+                    <summary class="card-header editor-section-header d-flex justify-content-between align-items-center gap-2">
+                        <div class="d-flex align-items-center gap-2 min-w-0">
+                            <span class="editor-section-icon"><i class="bi bi-palette"></i></span>
+                            <div>
+                                <h2 class="h6 mb-0">{{ _("Оформление") }}</h2>
+                                <small class="text-muted">{{ _("Цвет шапки и иконка") }}</small>
+                            </div>
+                        </div>
+                        <span class="section-summary text-truncate ms-auto" data-summary-for="section-appearance"></span>
+                        <i class="bi bi-chevron-right section-chevron"></i>
+                    </summary>
                     <div class="card-body">
                         <div class="row g-3">
                             <div class="col-md-6">
@@ -406,21 +447,9 @@
                                     </div>
                                 </div>
                             </div>
-                            <div class="col-md-6">
-                                <label for="account_email" class="form-label">{{ _("Email аккаунта") }} <small class="text-muted">({{ _("кабинет / биллинг") }})</small></label>
-                                <input type="email" class="form-control" id="account_email" name="account_email" value="{{ cab.account_email if cab.account_email else '' }}" placeholder="billing@example.com">
-                            </div>
-                            <div class="col-md-6">
-                                <label for="features" class="form-label">{{ _("Ключевые возможности (через запятую)") }}</label>
-                                <input type="text" class="form-control" id="features" name="features" value="{{ (svc.features | join(', ')) if is_edit and svc.features else '' }}" placeholder="GPT-4, Code Completion, API">
-                            </div>
-                            <div class="col-12">
-                                <label for="notes" class="form-label">{{ _("Дополнительная информация") }}</label>
-                                <textarea class="form-control" id="notes" name="notes" rows="3" placeholder="{{ _("Общие заметки, особенности использования, полезные ссылки") }}">{{ svc.notes if is_edit and svc.notes else '' }}</textarea>
-                            </div>
                         </div>
                     </div>
-                </section>
+                </details>
             </div>
 
             <!-- Правая колонка: живой предпросмотр карточки -->
@@ -442,7 +471,7 @@
                                         <small class="opacity-75 text-truncate d-block" id="preview-provider">{{ svc.provider if is_edit and svc.provider else _("Провайдер") }}</small>
                                     </div>
                                 </div>
-                                <span class="badge bg-light text-dark preview-type-badge" id="preview-type">{{ svc.service_type if is_edit and svc.service_type else 'AI Service' }}</span>
+                                <span class="badge bg-light text-dark preview-type-badge" id="preview-type">{{ type_label(svc.service_type) }}</span>
                             </div>
                         </div>
                         <div class="card-body p-3">
@@ -555,6 +584,11 @@ document.addEventListener('DOMContentLoaded', function() {
         encryptedNote: {{ _("пароли шифруются Fernet")|tojson }},
         serviceNamePlaceholder: {{ _("Название сервиса")|tojson }},
         providerPlaceholder: {{ _("Провайдер")|tojson }},
+        removeAccount: {{ _("Удалить этот аккаунт вместе с паролем?")|tojson }},
+        removeFeature: {{ _("Убрать")|tojson }},
+        unsaved: {{ _("Есть несохранённые изменения. Выйти без сохранения?")|tojson }},
+        saveFailed: {{ _("Не удалось сохранить изменения.")|tojson }},
+        loginRequired: {{ _("Вход истёк. Войдите заново в другом окне и повторите сохранение.")|tojson }},
         methodNotSet: {{ _("Способ не указан")|tojson }},
         statusLabels: {
             active: { text: {{ _("Активен")|tojson }}, cls: 'bg-success' },
@@ -692,6 +726,8 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         if (e.target.closest('.remove-account-btn')) {
+            const filled = card.querySelector('[data-has-saved]') || [...card.querySelectorAll('input:not([type=hidden]), textarea')].some(el => el.value.trim());
+            if (filled && !confirm(i18n.removeAccount)) return;
             card.remove();
             syncAccountsUI();
             return;
@@ -769,7 +805,7 @@ document.addEventListener('DOMContentLoaded', function() {
     function updateLivePreview() {
         const nameVal = (document.getElementById('name')?.value || '').trim();
         const providerVal = (document.getElementById('provider')?.value || '').trim();
-        const typeVal = document.getElementById('service_type')?.value || 'AI Service';
+        const typeVal = selectedTypeLabel();
         const statusVal = document.getElementById('status')?.value || 'active';
         const colorVal = document.getElementById('gradient_color')?.value || '#667eea';
         const costVal = parseFloat(document.getElementById('cost_monthly')?.value);
@@ -785,7 +821,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const prevProvider = document.getElementById('preview-provider');
         if (prevProvider) prevProvider.textContent = providerVal || i18n.providerPlaceholder;
         const prevType = document.getElementById('preview-type');
-        if (prevType) prevType.textContent = typeVal || 'AI Service';
+        if (prevType) prevType.textContent = typeVal;
 
         const prevHeader = document.getElementById('preview-header');
         if (prevHeader) {
@@ -811,13 +847,18 @@ document.addEventListener('DOMContentLoaded', function() {
             else if (cycleVal === 'quarterly') yearly = costVal * 4;
             else if (cycleVal === 'yearly') yearly = costVal;
             if (yearlyPill) {
-                yearlyPill.textContent = `≈ ${sym}${yearly.toFixed(2)} ${currencyVal} / ${i18n.perYear}`;
+                yearlyPill.textContent = `≈ ${sym}${yearly.toFixed(2)}${suffix} ${i18n.perYear}`;
                 yearlyPill.classList.remove('d-none');
             }
         } else {
             if (prevCost) prevCost.textContent = i18n.free;
             if (yearlyPill) yearlyPill.classList.add('d-none');
         }
+
+        const costText = (!isNaN(costVal) && costVal > 0) ? document.getElementById('preview-cost').textContent : '';
+        const fieldText = id => (document.getElementById(id)?.value || '').trim();
+        setSummary('section-subscription', [fieldText('plan_name'), costText, fieldText('next_payment_date')]);
+        setSummary('section-details', [fieldText('features'), fieldText('provider')]);
 
         const prevPay = document.getElementById('preview-payment');
         if (prevPay) prevPay.textContent = nextPaymentVal || 'N/A';
@@ -870,7 +911,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Bind live preview fields
-    ['name', 'provider', 'service_type', 'status', 'cost_monthly', 'currency', 'billing_cycle', 'next_payment_date', 'gradient_color'].forEach(id => {
+    ['name', 'provider', 'service_type', 'service_type_custom', 'plan_name', 'status', 'cost_monthly', 'currency', 'billing_cycle', 'next_payment_date', 'gradient_color'].forEach(id => {
         const el = document.getElementById(id);
         if (el) {
             el.addEventListener('input', updateLivePreview);
@@ -923,13 +964,13 @@ document.addEventListener('DOMContentLoaded', function() {
         'ChatGPT Plus': {
             name: 'ChatGPT Plus',
             provider: 'OpenAI',
-            service_type: 'AI Writing Assistant',
+            service_type: 'AI Chatbot',
             login_url: 'https://chatgpt.com/',
             dashboard_url: 'https://platform.openai.com/dashboard',
             cost_monthly: '20',
             currency: 'USD',
             gradient_color: '#10a37f',
-            features: 'Advanced AI Conversations, GPT-4 Access, Priority Access'
+            features: 'Chat, Images, Search'
         },
         'Cursor AI': {
             name: 'Cursor AI',
@@ -940,18 +981,18 @@ document.addEventListener('DOMContentLoaded', function() {
             cost_monthly: '20',
             currency: 'USD',
             gradient_color: '#334155',
-            features: 'AI Code Completion, Chat with Codebase, Command Palette AI'
+            features: 'Code, Chat, Agents'
         },
         'Claude': {
             name: 'Claude Pro',
             provider: 'Anthropic',
-            service_type: 'AI Writing Assistant',
+            service_type: 'AI Chatbot',
             login_url: 'https://claude.ai/login',
             dashboard_url: 'https://console.anthropic.com/',
             cost_monthly: '20',
             currency: 'USD',
             gradient_color: '#d97706',
-            features: 'Long Context, Coding, Artifacts'
+            features: 'Chat, Code, Long context'
         },
         'Medium': {
             name: 'Medium',
@@ -962,7 +1003,7 @@ document.addEventListener('DOMContentLoaded', function() {
             cost_monthly: '5',
             currency: 'USD',
             gradient_color: '#008060',
-            features: 'Unlimited Reading, Member-only Stories, Creator Tools'
+            features: 'Reading'
         }
     };
 
@@ -976,28 +1017,169 @@ document.addEventListener('DOMContentLoaded', function() {
                     field.value = val;
                 }
             });
+            renderFeatures();
+            syncCustomType();
             updateLivePreview();
         });
     });
 
-    // Smooth section pill active state
-    document.querySelectorAll('.editor-nav-pill').forEach(pill => {
-        pill.addEventListener('click', function() {
-            document.querySelectorAll('.editor-nav-pill').forEach(p => p.classList.remove('active'));
-            this.classList.add('active');
-        });
+    // Свой тип сервиса
+    function selectedTypeLabel() {
+        const select = document.getElementById('service_type');
+        if (select.value === '__custom__') return document.getElementById('service_type_custom').value.trim();
+        return select.value ? select.options[select.selectedIndex].text : '';
+    }
+
+    function syncCustomType() {
+        const custom = document.getElementById('service_type_custom');
+        const isCustom = document.getElementById('service_type').value === '__custom__';
+        custom.classList.toggle('d-none', !isCustom);
+        custom.required = isCustom;
+    }
+    document.getElementById('service_type').addEventListener('change', function() {
+        syncCustomType();
+        if (this.value === '__custom__') document.getElementById('service_type_custom').focus();
     });
 
-    // Esc exits only when not actively typing inside a form field
+    function setSummary(sectionId, parts) {
+        document.querySelector(`[data-summary-for="${sectionId}"]`).textContent = parts.filter(Boolean).join(' · ');
+    }
+
+    // Возможности: чипы с подсказками, в форме хранятся одной строкой через запятую
+    const featureStore = document.getElementById('features');
+    const featureInput = document.getElementById('feature-input');
+    const featureEditor = document.getElementById('feature-editor');
+    const featureSuggestions = document.getElementById('feature-suggestions');
+    const knownFeatures = JSON.parse(featureSuggestions.dataset.items);
+
+    function getFeatures() {
+        return featureStore.value.split(',').map(v => v.trim()).filter(Boolean);
+    }
+
+    function setFeatures(items) {
+        featureStore.value = items.join(', ');
+        renderFeatures();
+        updateLivePreview();
+    }
+
+    function addFeatures(text) {
+        const items = getFeatures();
+        text.split(',').map(v => v.trim().replace(/\s+/g, ' ')).filter(Boolean).forEach(value => {
+            const same = other => other.toLowerCase() === value.toLowerCase();
+            if (!items.some(same)) items.push(knownFeatures.find(same) || value);
+        });
+        featureInput.value = '';
+        setFeatures(items);
+    }
+
+    function renderFeatures() {
+        const items = getFeatures();
+        featureEditor.querySelectorAll('.feature-chip').forEach(chip => chip.remove());
+        items.forEach((value, index) => {
+            const chip = document.createElement('span');
+            chip.className = 'feature-chip';
+            chip.textContent = value;
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.textContent = '×';
+            remove.setAttribute('aria-label', i18n.removeFeature + ' ' + value);
+            remove.addEventListener('click', () => {
+                setFeatures(getFeatures().filter((_, i) => i !== index));
+                featureInput.focus();
+            });
+            chip.appendChild(remove);
+            featureEditor.insertBefore(chip, featureInput);
+        });
+        const used = items.map(v => v.toLowerCase());
+        featureSuggestions.replaceChildren(...knownFeatures.filter(v => !used.includes(v.toLowerCase())).slice(0, 12).map(value => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'account-filter-pill';
+            button.textContent = '+ ' + value;
+            button.addEventListener('click', () => addFeatures(value));
+            return button;
+        }));
+    }
+
+    featureInput.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' || e.key === ',') {
+            e.preventDefault();
+            if (this.value.trim()) addFeatures(this.value);
+        } else if (e.key === 'Backspace' && !this.value) {
+            setFeatures(getFeatures().slice(0, -1));
+        }
+    });
+    featureInput.addEventListener('change', function() { if (this.value.trim()) addFeatures(this.value); });
+
+    // Ошибка в свёрнутом разделе: раскрыть его, иначе браузер молча не отправит форму
+    form.addEventListener('invalid', function(e) {
+        const section = e.target.closest('details');
+        if (section) section.open = true;
+    }, true);
+
+    // Несохранённые правки
+    function snapshot() {
+        return JSON.stringify([...new FormData(form)].map(([key, value]) => [key, value instanceof File ? value.name : value]));
+    }
+    let initialState = '';
+    let leaving = false;
+    function confirmLeave() {
+        if (snapshot() === initialState && !featureInput.value.trim()) return true;
+        return confirm(i18n.unsaved);
+    }
+
+    document.addEventListener('click', function(e) {
+        const link = e.target.closest('a[href]');
+        if (!link || link.target === '_blank' || link.getAttribute('href').startsWith('#')) return;
+        if (!confirmLeave()) e.preventDefault();
+        else leaving = true;
+    });
+    window.addEventListener('beforeunload', function(e) {
+        if (!leaving && snapshot() !== initialState) e.preventDefault();
+    });
     document.addEventListener('keydown', function(e) {
-        if (e.key === 'Escape') {
-            const tag = (document.activeElement?.tagName || '').toLowerCase();
-            if (!['input', 'textarea', 'select'].includes(tag)) {
-                window.location.href = {{ cancel_url|tojson }};
-            }
+        if (e.key !== 'Escape' || document.querySelector('.modal.show, .dropdown-menu.show')) return;
+        const tag = (document.activeElement?.tagName || '').toLowerCase();
+        if (!['input', 'textarea', 'select'].includes(tag) && confirmLeave()) {
+            leaving = true;
+            window.location.href = {{ cancel_url|tojson }};
         }
     });
 
+    // Отправка без перезагрузки: при ошибке всё введённое остаётся в форме
+    const errorBox = document.getElementById('form-error');
+    const submitButton = form.querySelector('button[type="submit"]');
+    form.addEventListener('submit', async function(e) {
+        e.preventDefault();
+        if (featureInput.value.trim()) addFeatures(featureInput.value);
+        submitButton.disabled = true;
+        errorBox.classList.add('d-none');
+        let message = i18n.saveFailed;
+        try {
+            const response = await fetch(form.action, {
+                method: 'POST', body: new FormData(form),
+                headers: { 'Accept': 'application/json' }, credentials: 'same-origin'
+            });
+            if (response.redirected) {
+                message = i18n.loginRequired;
+            } else {
+                const data = await response.json();
+                if (data.success) {
+                    leaving = true;
+                    window.location.href = data.redirect;
+                    return;
+                }
+                message = data.error || message;
+            }
+        } catch (_) {}
+        errorBox.textContent = message;
+        errorBox.classList.remove('d-none');
+        errorBox.scrollIntoView({ block: 'center' });
+        submitButton.disabled = false;
+    });
+
+    renderFeatures();
     syncAccountsUI();
+    initialState = snapshot();
 });
 </script>

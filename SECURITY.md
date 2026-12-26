@@ -56,16 +56,15 @@ and automatic clipboard clearing are not guaranteed.
 
 - If the authentication module fails to initialize or protection is disabled, the
   dynamic request guard permits requests. Some exception paths also continue processing.
-- A fallback PIN of `1234` remains in the code. PIN values are stored as plaintext.
-- `/secret/login` blocks for 30 seconds after three incorrect attempts. Counters
-  are held in memory and reset when the process restarts.
-- `/dev_login` has separate PIN lookup logic and no dedicated attempt limit.
-  Its reachability depends on the general authentication guard. Changing the
-  Secret PIN does not necessarily change the developer-route PIN.
+- There is no built-in PIN: the former `1234` counts as not configured wherever it comes from.
+  A custom PIN (6 characters or more) is stored in `config.json` as a PBKDF2 hash; `DEV_PIN`
+  in `.env` remains plaintext.
+- PIN sign-in and PIN change share one counter: three misses block for 30 seconds, and each
+  further block doubles up to 15 minutes. The counter resets when the process restarts.
+- With protection enabled, only a signed-in user can change the PIN.
 - `DEV_PIN` or `DEVELOPER_PIN` in the environment takes precedence over the configured
   Secret PIN. Changing a PIN in the UI does not change those variables.
-- Without `FLASK_SECRET_KEY`, sessions use a known default secret. Exported key files
-  also contain a fixed session-secret value; replace it for a new installation.
+- Without `FLASK_SECRET_KEY`, a random value is generated and saved to `.env`.
 
 Online OTP verification uses Yubico. Allowed public IDs restrict which devices may
 authenticate. With an empty allowlist, the first successfully verified public ID is
@@ -78,9 +77,10 @@ The server listens on `127.0.0.1` with an automatically allocated port and check
 client address. This does not isolate it from other local processes or replace
 protection against web pages interacting with a local service.
 
-There is no shared CSRF-token protection for forms. Responses include
-`Access-Control-Allow-Origin: *`. Clipboard and shutdown endpoints are excluded from
-the dynamic authentication requirement; shutdown is a GET route.
+Forms carry no CSRF tokens. Instead, the server accepts only a local `Host` and rejects
+state-changing requests and shutdown with a foreign `Origin` or `Sec-Fetch-Site`. Passwords and
+sign-in notes are not part of the list page and are fetched one at a time. Clipboard and shutdown
+endpoints do not require sign-in.
 
 Do not expose the current application through a public interface, reverse proxy or
 tunnel as a secured service. A random port is not an authentication secret.
@@ -88,8 +88,7 @@ tunnel as a secured service. A random port is not an authentication secret.
 ## Configuration and recovery
 
 1. Restrict operating-system access to the application profile.
-2. Set your own fallback PIN and review `DEV_PIN` / `DEVELOPER_PIN`, including the
-   separate developer-login behavior.
+2. Set your own PIN if you need one; `DEV_PIN` / `DEVELOPER_PIN` take precedence over it.
 3. Set a random `FLASK_SECRET_KEY` in the correct profile's `.env`. Generate a value
    with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 4. Configure allowed public IDs and verify sign-in with your own YubiKey.
@@ -106,8 +105,8 @@ The macOS builder packages clean defaults without user databases, `.env` or Yubi
 configuration. The Windows builder still includes the working `config.json`; inspect
 it for PINs, absolute paths and private settings before distribution.
 
-Ignored files are not automatically removed from Git history. `config.json` and
-`yubikey_config.json` are tracked: review them before committing. Deleting published
+Ignored files are not automatically removed from Git history. `config.json` is
+tracked: review it before committing. `yubikey_config.json` is no longer tracked but remains in history. Deleting published
 credentials in a new commit does not remove earlier copies. Replace exposed secrets;
 preserve and re-encrypt data before replacing an encryption key.
 

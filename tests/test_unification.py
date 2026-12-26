@@ -27,7 +27,7 @@ class UnificationTests(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         cls.work = Path(cls.temp.name)
         cls.previous_cwd = Path.cwd()
-        for name in ['app.py', 'app_version.py', 'runtime_paths.py', 'localization.py', 'ui_preferences.py', 'yubikey_auth.py', 'security_logger.py', 'ai_services_schema.json']:
+        for name in ['app.py', 'app_version.py', 'runtime_paths.py', 'localization.py', 'ui_preferences.py', 'yubikey_auth.py', 'security_logger.py', 'service_catalog.py', 'ai_services_schema.json']:
             shutil.copy2(ROOT / name, cls.work / name)
         for name in ['templates', 'static', 'translations']:
             shutil.copytree(ROOT / name, cls.work / name)
@@ -393,7 +393,7 @@ class UnificationTests(unittest.TestCase):
         self.assertNotIn('_decrypted', payload)
 
     def test_service_form_and_card_translations_are_complete(self):
-        for filename in ('_service_form.html', 'edit_service.html', 'add_service.html', 'card_content.html'):
+        for filename in ('_service_form.html', 'edit_service.html', 'add_service.html', 'card_content.html', 'index.html'):
             source = (ROOT / 'templates' / filename).read_text(encoding='utf-8')
             for call in self.m.app.jinja_env.parse(source).find_all(nodes.Call):
                 if isinstance(call.node, nodes.Name) and call.node.name == '_' and call.args:
@@ -402,6 +402,134 @@ class UnificationTests(unittest.TestCase):
                         for language in ('en', 'zh'):
                             with self.subTest(template=filename, language=language, key=key):
                                 self.assertTrue(self.m.app.extensions['translations'][language].get(key))
+
+
+    # --- list page, quick edits and secrets on demand
+
+    def test_list_page_never_contains_passwords_or_login_notes(self):
+        self.add()
+        page = self.client.get('/').get_data(as_text=True)
+        for secret in ('main-secret', 'second-secret', 'login note'):
+            self.assertNotIn(secret, page)
+        service_id = self.load()[0]['id']
+
+        def reveal(account, field):
+            return self.client.post(f'/service/{service_id}/secret', json={'account': account, 'field': field})
+
+        self.assertEqual(reveal(0, 'password').get_json()['value'], 'main-secret')
+        self.assertEqual(reveal(1, 'password').get_json()['value'], 'second-secret')
+        self.assertEqual(reveal(0, 'additional_info').get_json()['value'], 'login note')
+        for account, field in [(9, 'password'), (-1, 'password'), (True, 'password'), ('0', 'password'), (0, 'username')]:
+            self.assertEqual(reveal(account, field).status_code, 404)
+
+    def test_quick_update_of_status_and_date(self):
+        self.add()
+        service_id = self.load()[0]['id']
+        url = f'/service/{service_id}/quick'
+        self.assertEqual(self.client.post(url, json={'next_payment_date': '2020-01-01'}).get_json()['payment_state'], 'overdue')
+        self.assertEqual(self.client.post(url, json={'status': 'cancelled'}).get_json()['payment_state'], '')
+        for bad in ({'status': 'nope'}, {'next_payment_date': '0002-01-01'}, {'name': 'x'}, {}):
+            self.assertEqual(self.client.post(url, json=bad).status_code, 400)
+        service = self.load()[0]
+        self.assertEqual((service['status'], service['subscription']['next_payment_date']), ('cancelled', '2020-01-01'))
+        self.assertEqual(service['credentials']['password_decrypted'], 'main-secret')
+        self.assertEqual(self.client.post(url, json={'next_payment_date': ''}).status_code, 200)
+        self.assertEqual(self.client.post('/service/999/quick', json={'status': 'active'}).status_code, 404)
+
+    def test_custom_type_and_features_reuse_known_spelling(self):
+        self.client.post('/add', data={'name': 'A', 'service_type': '__custom__', 'service_type_custom': 'Переводчик', 'features': 'Chat'})
+        self.client.post('/add', data={'name': 'B', 'service_type': '__custom__', 'service_type_custom': 'переводчик', 'features': 'chat, CHAT, api'})
+        first, second = self.load()
+        self.assertEqual((first['service_type'], second['service_type']), ('Переводчик', 'Переводчик'))
+        self.assertEqual(second['features'], ['Chat', 'api'])
+        self.assertIn('Переводчик', self.client.get('/add').get_data(as_text=True))
+
+    def test_clear_removes_dashboard_and_billing_email(self):
+        self.client.post('/add', data={'name': 'A', 'dashboard_url': 'https://dash.example/', 'account_email': 'bill@example.com'})
+        page = self.client.get('/').get_data(as_text=True)
+        self.assertIn('https://dash.example/', page)
+        self.assertIn('bill@example.com', page)
+        self.client.post(f"/clear/{self.load()[0]['id']}")
+        self.assertNotIn('personal_cabinet', self.load()[0])
+
+    def test_failed_save_reports_error_without_success(self):
+        database = self.work / 'data/test.enc'
+        good = database.read_bytes()
+        database.write_bytes(b'broken')
+        try:
+            response = self.client.post('/add', data={'name': 'Lost'}, headers={'Accept': 'application/json'})
+            self.assertEqual(response.status_code, 400)
+            self.assertIn('decrypt', response.get_json()['error'])
+            page = self.client.post('/add', data={'name': 'Lost'}, follow_redirects=True).get_data(as_text=True)
+            self.assertNotIn('successfully', page)
+        finally:
+            database.write_bytes(good)
+
+    def test_invalid_form_is_rejected(self):
+        for data in ({'name': ' '}, {'name': 'A', 'cost_monthly': 'abc'}, {'name': 'A', 'cost_monthly': 'nan'},
+                     {'name': 'A', 'cost_monthly': '-1'}, {'name': 'A', 'next_payment_date': '31.12.2026'}):
+            response = self.client.post('/add', data=data, headers={'Accept': 'application/json'})
+            self.assertEqual(response.status_code, 400, data)
+        self.assertEqual(self.load(), [])
+
+    # --- sign-in and requests from other sites
+
+    def protect(self):
+        self.m.yubikey_auth.enabled = True
+        self.m.yubikey_auth.keys = [{'name': 'test-key', 'client_id': '1', 'secret_key': 'test'}]
+        self.m.yubikey_auth._reset_pin_failures()
+
+    def set_security(self, security):
+        path = self.work / 'config.json'
+        config = json.loads(path.read_text(encoding='utf-8'))
+        config['security'] = security
+        path.write_text(json.dumps(config), encoding='utf-8')
+
+    def test_default_pin_does_not_open_the_app(self):
+        self.protect()
+        for security in ({}, {'dev_pin': '1234'}, {'secret_pin': {'current_pin': '1234'}}):
+            self.set_security(security)
+            self.assertFalse(self.client.post('/secret/login', data={'pin': '1234'}).get_json()['success'])
+        self.assertEqual(self.client.get('/').status_code, 302)
+        self.assertEqual(self.client.post('/dev_login', json={'pin': '1234'}).status_code, 302)
+
+    def test_own_pin_works_and_is_stored_hashed(self):
+        self.protect()
+        self.set_security({'secret_pin': {'current_pin': '4321'}})
+        self.assertTrue(self.client.post('/secret/login', data={'pin': '4321'}).get_json()['success'])
+        self.assertEqual(self.client.get('/').status_code, 200)
+        self.assertNotIn('4321', (self.work / 'config.json').read_text(encoding='utf-8'))
+
+        def change(old, new):
+            return self.client.post('/secret/change_pin', data={'old_pin': old, 'new_pin1': new, 'new_pin2': new}).get_json()['success']
+
+        self.assertFalse(change('4321', '12345'))
+        self.assertTrue(change('4321', '987654'))
+        fresh = self.m.app.test_client()
+        self.assertFalse(fresh.post('/secret/login', data={'pin': '4321'}).get_json()['success'])
+        self.assertTrue(fresh.post('/secret/login', data={'pin': '987654'}).get_json()['success'])
+
+    def test_pin_cannot_be_guessed_through_the_change_form(self):
+        self.protect()
+        self.set_security({'secret_pin': {'current_pin': '4321'}})
+        change = {'old_pin': '4321', 'new_pin1': '987654', 'new_pin2': '987654'}
+        self.assertEqual(self.client.post('/secret/change_pin', data=change).status_code, 401)
+        self.client.post('/secret/login', data={'pin': '4321'})
+        for _attempt in range(3):
+            self.client.post('/secret/change_pin', data={**change, 'old_pin': '0000'})
+        self.assertFalse(self.client.post('/secret/change_pin', data=change).get_json()['success'])
+        self.assertEqual(self.client.post('/secret/login', data={'pin': '4321'}).status_code, 429)
+        self.m.yubikey_auth._reset_pin_failures()
+
+    def test_other_sites_cannot_drive_the_local_server(self):
+        self.add()
+        foreign = {'Origin': 'https://evil.example'}
+        self.assertEqual(self.client.post('/delete-all-services', headers=foreign).status_code, 403)
+        self.assertEqual(self.client.get('/shutdown', headers={'Sec-Fetch-Site': 'cross-site'}).status_code, 403)
+        self.assertEqual(self.client.get('/', headers={'Host': 'evil.example'}).status_code, 403)
+        self.assertNotIn('Access-Control-Allow-Origin', self.client.get('/', headers=foreign).headers)
+        self.assertEqual(self.client.post('/settings/generate-key', headers={'Origin': 'http://localhost'}).status_code, 200)
+        self.assertEqual(len(self.load()), 1)
 
 
 if __name__ == '__main__':

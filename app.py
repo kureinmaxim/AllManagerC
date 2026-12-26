@@ -5,9 +5,10 @@ from pathlib import Path
 from runtime_paths import packaged_data_dir
 from app_version import VERSION as APP_VERSION
 from localization import gettext as _, init_localization
+import service_catalog as catalog
 from datetime import date, datetime
 import uuid
-from flask import Flask, render_template, request, redirect, url_for, make_response, send_from_directory, jsonify, flash, abort, session, send_file
+from flask import Flask, render_template, request, redirect, url_for, make_response, send_from_directory, jsonify, flash, abort, session, send_file, get_flashed_messages
 from dotenv import load_dotenv
 from cryptography.fernet import Fernet, InvalidToken
 from werkzeug.utils import secure_filename
@@ -380,7 +381,8 @@ def inject_yubikey_status():
             'available': yubikey_auth is not None,
             'enabled': yubikey_auth.enabled if yubikey_auth else False,
             'authenticated': yubikey_auth.is_authenticated() if yubikey_auth else False,
-            'keys_count': len(yubikey_auth.get_keys()) if yubikey_auth else 0
+            'keys_count': len(yubikey_auth.get_keys()) if yubikey_auth else 0,
+            'pin_configured': yubikey_auth.has_secret_pin() if yubikey_auth else False
         }
         return {'yubikey_status': yubikey_status}
     except Exception as e:
@@ -406,47 +408,55 @@ def check_ip_access():
         log_security_event("ACCESS_DENIED", f"IP: {client_ip}", client_ip)
         abort(403, description="Доступ запрещен с вашего IP-адреса")
 
+LOCAL_HOSTS = {'127.0.0.1', 'localhost', '::1'}
+
+def check_request_origin():
+    """Reject requests that a web page outside this app sends to the local server."""
+    try:
+        host = urlparse(f'//{request.host}').hostname
+        origin = request.headers.get('Origin')
+        foreign_origin = bool(origin) and urlparse(origin).netloc != request.host
+    except ValueError:
+        host, foreign_origin = None, True
+    changes_state = request.method not in ('GET', 'HEAD', 'OPTIONS') or request.endpoint == 'shutdown'
+    foreign_site = request.headers.get('Sec-Fetch-Site') in ('cross-site', 'same-site')
+    if host not in LOCAL_HOSTS or (changes_state and (foreign_origin or foreign_site)):
+        log_security_event('CROSS_SITE_DENIED', f'{request.method} {request.path}', request.remote_addr)
+        abort(403)
+
 @app.before_request
 def before_request_security():
     """Выполняется перед каждым запросом для проверки безопасности."""
     check_ip_access()
+    check_request_origin()
 
 # Динамическое требование аутентификации (независимо от декораторов маршрутов)
 @app.before_request
 def enforce_authentication_dynamic():
-    try:
-        # Разрешённые эндпоинты без входа (включая скрытый PIN-вход)
-        allowed_endpoints = {
-            'yubikey_login', 'yubikey_instructions', 'change_language',
-            'save_ui_preferences_route',
-            'secret_login', 'change_secret_pin',
-            'static', 'help_page', 'about_page', 'set_clipboard', 'shutdown'
-        }
-        ep = request.endpoint or ''
+    # Разрешённые эндпоинты без входа (включая скрытый PIN-вход)
+    allowed_endpoints = {
+        'yubikey_login', 'yubikey_instructions', 'change_language',
+        'save_ui_preferences_route',
+        'secret_login', 'change_secret_pin',  # смена PIN сама проверяет вход
+        'static', 'help_page', 'about_page', 'set_clipboard', 'shutdown'
+    }
+    ep = request.endpoint or ''
 
-        # Если модуль не инициализирован — выходим (UI покажет «Не защищено»)
-        if yubikey_auth is None:
-            return None
-
-        # Если защита выключена — пропускаем
-        if not getattr(yubikey_auth, 'enabled', False):
-            return None
-
-        # Если ключей нет — разрешаем только настройки/мастер и статику
-        try:
-            if len(yubikey_auth.get_keys()) == 0 and not yubikey_auth.static_passwords:
-                if ep in {'yubikey_setup', 'static', 'secret_login', 'yubikey_login', 'change_language', 'save_ui_preferences_route'}:
-                    return None
-                session.pop('yubikey_authenticated', None)
-                return redirect('/yubikey/setup')
-        except Exception:
-            pass
-
-        # Для всех остальных: если не аутентифицирован — отправляем на вход
-        if ep not in allowed_endpoints and not yubikey_auth.is_authenticated():
-            return redirect('/yubikey/login')
-    except Exception:
+    # Модуль не инициализирован или защита выключена (UI покажет «Не защищено»)
+    if yubikey_auth is None or not yubikey_auth.enabled:
         return None
+
+    # Если ключей нет — разрешаем только настройки/мастер и статику
+    if len(yubikey_auth.get_keys()) == 0 and not yubikey_auth.static_passwords:
+        if ep in {'yubikey_setup', 'static', 'secret_login', 'yubikey_login', 'change_language', 'save_ui_preferences_route'}:
+            return None
+        session.pop('yubikey_authenticated', None)
+        return redirect('/yubikey/setup')
+
+    # Для всех остальных: если не аутентифицирован — отправляем на вход
+    if ep not in allowed_endpoints and not yubikey_auth.is_authenticated():
+        return redirect('/yubikey/login')
+    return None
 
 # --- NEW, ROBUST LOGIC FOR SECRET_KEY ---
 SECRET_KEY = None
@@ -936,12 +946,11 @@ def load_ai_services():
         decrypted_data = fernet.decrypt(encrypted_data)
         servers = json.loads(decrypted_data.decode('utf-8'))
         
-        today = date.today()
         # Расшифровываем конфиденциальные данные для отображения
         for server in servers:
             # Для обратной совместимости добавляем недостающие ключи
             if 'status' not in server:
-                server['status'] = 'Active' # Статус по умолчанию
+                server['status'] = 'active'  # Статус по умолчанию
             if 'payment_info' not in server:
                 server['payment_info'] = {}
             if 'payment_period' not in server['payment_info']:
@@ -965,20 +974,6 @@ def load_ai_services():
                 server["ssh_credentials"]["password_decrypted"] = decrypt_data(server["ssh_credentials"].get("password", ""))
                 server["ssh_credentials"]["root_password_decrypted"] = decrypt_data(server["ssh_credentials"].get("root_password", ""))
             
-            # Автоматическое обновление статуса на основе даты платежа
-            due_date_str = server.get('payment_info', {}).get('next_due_date')
-            if server.get('status') == 'Active' and due_date_str:
-                try:
-                    due_date = datetime.strptime(due_date_str, '%Y-%m-%d').date()
-                    if due_date < today:
-                        delta = today - due_date
-                        if delta.days > 5:
-                            server['status'] = 'Удален'
-                        else:
-                            server['status'] = 'Приостановлен'
-                except (ValueError, TypeError):
-                    pass  # Игнорируем неверный формат даты
-
             # Анализ хостинга
             server['hosting_analysis'] = analyze_hosting(server.get('geolocation'))
 
@@ -1034,7 +1029,7 @@ def load_ai_services():
         return []
     except (InvalidToken, Exception):
         # Если ключ неверный или файл поврежден
-        flash('Не удалось расшифровать файл данных. Проверьте ваш SECRET_KEY или целостность файла.', 'danger')
+        flash(_('Не удалось расшифровать файл данных. Проверьте ваш SECRET_KEY или целостность файла.'), 'danger')
         return []
 
 _SAVE_LOCK = threading.RLock()
@@ -1060,8 +1055,8 @@ def save_ai_services(servers):
     """Шифрует и сохраняет полный список серверов в активный файл."""
     active_file = get_active_data_path()
     if not active_file:
-        flash('Ошибка: не указан активный файл данных. Сохранение невозможно.', 'danger')
-        return
+        flash(_('Ошибка: не указан активный файл данных. Сохранение невозможно.'), 'danger')
+        return False
 
     # Создаем копию для безопасного сохранения, удаляя временные поля
     servers_to_save = copy.deepcopy(servers)
@@ -1107,8 +1102,7 @@ def save_ai_services(servers):
             try:
                 fernet.decrypt(existing)
             except Exception:
-                flash('Сохранение отменено: текущий файл данных не расшифровывается этим ключом '
-                      'или повреждён. Файл оставлен без изменений.', 'danger')
+                flash(_('Сохранение отменено: текущий файл данных не расшифровывается этим ключом или повреждён. Файл оставлен без изменений.'), 'danger')
                 return False
 
         try:
@@ -1139,7 +1133,7 @@ def save_ai_services(servers):
                     os.remove(tmp_path)
             except OSError:
                 pass
-            flash(f'Произошла ошибка при сохранении файла: {e}', 'danger')
+            flash(_('Произошла ошибка при сохранении файла: %(value1)s', value1=str(e)), 'danger')
             return False
 
 
@@ -1219,29 +1213,6 @@ def re_encrypt_service_data(service, external_fernet, current_fernet):
 
     return service_copy
 
-
-def generate_search_hints():
-    """Генерирует подсказки для поиска на основе активных данных."""
-    try:
-        services = load_ai_services()
-        hints = []
-        
-        for service in services:
-            if service.get('name'):
-                hints.append(service['name'])
-            if service.get('provider'):
-                hints.append(service['provider'])
-            if service.get('service_type'):
-                hints.append(service['service_type'])
-                
-        hints = list(set(hints))  # Удаляем дубликаты
-        hints.sort()
-        
-        # Сохраняем подсказки в JSON файл
-        with open('static/search_hints.json', 'w', encoding='utf-8') as f:
-            json.dump(hints, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        print(f"Ошибка генерации подсказок поиска: {e}")
 
 def migrate_data():
     """
@@ -1327,120 +1298,6 @@ migrate_data()
 migrate_data()
 
 # OAuth функции для выбора предпочитаемого метода входа
-def get_all_oauth_methods(service_name):
-    """
-    Возвращает все доступные OAuth методы для сервиса
-    """
-    all_methods = {}
-    
-    # Добавляем специфичные для сервиса методы
-    specific = get_service_specific_oauth(service_name)
-    all_methods.update(specific)
-    
-    # Добавляем универсальные методы
-    universal = get_oauth_urls(service_name)
-    all_methods.update(universal)
-    
-    return all_methods
-
-def get_selected_oauth_method(service):
-    """
-    Возвращает выбранный OAuth метод для сервиса
-    """
-    preferred_method = service.get('preferred_oauth_method')
-    if not preferred_method:
-        return None
-        
-    all_methods = get_all_oauth_methods(service.get('name', 'Unknown'))
-    return all_methods.get(preferred_method)
-
-# OAuth функции (должны быть определены до их использования в маршрутах)
-def get_oauth_urls(service_name):
-    """
-    Возвращает словарь с OAuth URL для популярных провайдеров для конкретного сервиса
-    """
-    oauth_providers = {
-        'google': {
-            'name': 'Google',
-            'url': f'https://accounts.google.com/oauth/authorize?client_id=YOUR_CLIENT_ID&redirect_uri=YOUR_REDIRECT_URI&scope=openid%20email%20profile&response_type=code&service={service_name}',
-            'icon': '🔐',
-            'class': 'btn-google'
-        },
-        'apple': {
-            'name': 'Apple ID',
-            'url': f'https://appleid.apple.com/auth/authorize?client_id=YOUR_CLIENT_ID&redirect_uri=YOUR_REDIRECT_URI&response_type=code&scope=name%20email&service={service_name}',
-            'icon': '🍎',
-            'class': 'btn-apple'
-        },
-        'github': {
-            'name': 'GitHub',
-            'url': f'https://github.com/login/oauth/authorize?client_id=YOUR_CLIENT_ID&redirect_uri=YOUR_REDIRECT_URI&scope=user:email&service={service_name}',
-            'icon': '🐙',
-            'class': 'btn-github'
-        },
-        'microsoft': {
-            'name': 'Microsoft',
-            'url': f'https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=YOUR_CLIENT_ID&response_type=code&redirect_uri=YOUR_REDIRECT_URI&scope=openid%20email%20profile&service={service_name}',
-            'icon': '🪟',
-            'class': 'btn-microsoft'
-        }
-    }
-    return oauth_providers
-
-def get_service_specific_oauth(service_name):
-    """
-    Возвращает специфичные для сервиса OAuth ссылки
-    """
-    service_lower = service_name.lower()
-    
-    if 'cursor' in service_lower:
-        return {
-            'cursor': {
-                'name': 'Cursor Account',
-                'url': 'https://cursor.sh/login',
-                'icon': '⚡',
-                'class': 'btn-primary'
-            }
-        }
-    elif 'chatgpt' in service_lower or 'openai' in service_lower:
-        return {
-            'openai': {
-                'name': 'OpenAI Account',
-                'url': 'https://chat.openai.com/auth/login',
-                'icon': '🤖',
-                'class': 'btn-primary'
-            }
-        }
-    elif 'medium' in service_lower:
-        return {
-            'medium': {
-                'name': 'Medium Account',
-                'url': 'https://medium.com/m/signin',
-                'icon': '📝',
-                'class': 'btn-primary'
-            }
-        }
-    elif 'notion' in service_lower:
-        return {
-            'notion': {
-                'name': 'Notion Account',
-                'url': 'https://www.notion.so/login',
-                'icon': '📄',
-                'class': 'btn-primary'
-            }
-        }
-    elif 'figma' in service_lower:
-        return {
-            'figma': {
-                'name': 'Figma Account',
-                'url': 'https://www.figma.com/login',
-                'icon': '🎨',
-                'class': 'btn-primary'
-            }
-        }
-    
-    return {}
-
 @app.template_filter('encrypt_warning')
 def encrypt_warning_filter(text):
     """
@@ -1455,7 +1312,6 @@ def add_security_headers(response):
     response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
     response.headers['Pragma'] = 'no-cache'
     response.headers['Expires'] = '0'
-    response.headers.add("Access-Control-Allow-Origin", "*")
     return response
 
 @app.errorhandler(500)
@@ -1469,220 +1325,195 @@ def internal_error(error):
 @app.route('/')
 @yubikey_auth.require_auth if yubikey_auth else (lambda f: f)
 def index():
-    servers = load_ai_services()
-    
-    def get_os_icon(os_name):
-        os_lower = os_name.lower()
-        if 'windows' in os_lower:
-            return 'bi-windows'
-        if 'ubuntu' in os_lower:
-            return 'bi-box-seam'
-        if 'debian' in os_lower:
-            return 'bi-box'
-        if 'centos' in os_lower:
-            return 'bi-archive'
-        if 'linux' in os_lower:
-            return 'bi-server'
-        return 'bi-question-circle'
-    
-    def mask_url_path(url_string):
-        if not url_string or not url_string.strip():
-            return "⚠️ Данные зашифрованы старым ключом"
-        try:
-            parsed = urlparse(url_string)
-            # Отображаем только схему и хост. Добавляем /... если есть путь или порт.
-            display_url = f"{parsed.scheme}://{parsed.hostname}"
-            has_path = parsed.path and parsed.path != '/'
-            has_port = parsed.port is not None
-            if has_path or has_port:
-                display_url += "/..."
-            else:
-                return url_string # Возвращаем как есть, если нечего скрывать
-            return display_url
-        except Exception:
-            return url_string 
-
-    for server in servers:
-        server['os_icon'] = get_os_icon(server.get('os', ''))
-        server['masked_panel_url'] = mask_url_path(server.get('panel_url', ''))
-        
-    return render_template('index.html', 
-                          servers=servers,
-                          get_oauth_urls=get_oauth_urls,
-                          get_service_specific_oauth=get_service_specific_oauth,
-                          get_selected_oauth_method=get_selected_oauth_method,
-                          get_all_oauth_methods=get_all_oauth_methods)
+    services = load_ai_services()
+    types = catalog.known_types({}, services)
+    return render_template('index.html', servers=services,
+                           filter_types=sorted(types, key=lambda t: type_label(t).casefold()),
+                           filter_features=catalog.known_features(services))
 
 @app.route('/uploads/<path:filename>')
 def uploaded_file(filename):
     return send_from_directory(app.config['UPLOAD_FOLDER'], filename)
 
+def type_label(value):
+    """Translated name of a built-in type; user-defined types stay as typed."""
+    return _(catalog.TYPE_LABELS[value]) if value in catalog.TYPE_LABELS else (value or '')
+
+
+@app.context_processor
+def inject_catalog_helpers():
+    return {
+        'type_label': type_label,
+        'status_labels': catalog.STATUS_LABELS,
+        'cycle_labels': catalog.CYCLE_LABELS,
+        'format_money': catalog.format_money,
+        'yearly_cost': catalog.yearly_cost,
+        'payment_state': catalog.payment_state,
+        'feature_list': catalog.feature_list,
+        'decrypt_data': decrypt_data,
+    }
+
+
+def load_schema():
+    """Form options from ai_services_schema.json, or the built-in defaults."""
+    base = sys._MEIPASS if getattr(sys, 'frozen', False) else '.'
+    try:
+        with open(os.path.join(base, 'ai_services_schema.json'), 'r', encoding='utf-8') as f:
+            return {**catalog.DEFAULT_SCHEMA, **json.load(f)}
+    except (OSError, ValueError) as e:
+        print(f"⚠️ Ошибка загрузки схемы, используется встроенная: {e}")
+        return catalog.DEFAULT_SCHEMA
+
+
+def find_service(services, service_id):
+    return next((s for s in services if str(s.get('id')) == str(service_id)), None)
+
+
+def pending_error(default):
+    """Reasons that load/save reported through flash(), as one text for a JSON answer."""
+    return ' '.join(dict.fromkeys(get_flashed_messages())) or default
+
+
+def remove_upload(filename):
+    if filename:
+        try:
+            os.remove(os.path.join(app.config['UPLOAD_FOLDER'], filename))
+        except OSError as e:
+            print(f"Не удалось удалить файл {filename}: {e}")
+
+
+def apply_service_form(service, form, others):
+    """Copy the submitted editor form into ``service``. Returns an error text or None."""
+    name = (form.get('name') or '').strip()
+    if not name:
+        return _('Укажите название сервиса.')
+    try:
+        cost = float((form.get('cost_monthly') or '0').replace(',', '.'))
+    except ValueError:
+        cost = -1
+    if not 0 <= cost < 1e9:
+        return _('Стоимость должна быть числом не меньше нуля.')
+    next_payment = (form.get('next_payment_date') or '').strip()
+    if next_payment and not catalog.parse_date(next_payment):
+        return _('Проверьте дату следующего платежа.')
+
+    if 'account_form_mode' in form or 'account_source[]' in form:
+        credentials, credentials_list, preferred_oauth = collect_service_accounts(form, service)
+    else:
+        credentials = dict(service.get('credentials') or {})
+        credentials['username'] = encrypt_data(form.get('username'))
+        if form.get('password'):  # Пустое поле сохраняет прежний пароль
+            credentials['password'] = encrypt_data(form.get('password'))
+        credentials['additional_info'] = encrypt_data(form.get('additional_info'))
+        credentials_list = collect_extra_credentials(form, service.get('credentials_list') or [])
+        preferred_oauth = form.get('preferred_oauth_method')
+
+    service_type = form.get('service_type')
+    if service_type == '__custom__':
+        service_type = form.get('service_type_custom')
+    cabinet = service.get('personal_cabinet') if isinstance(service.get('personal_cabinet'), dict) else {}
+    color = (form.get('gradient_color') or '').strip()
+    if not re.fullmatch(r'#[0-9a-fA-F]{6}', color):
+        color = '#667eea'
+    # Второй цвет градиента — тот же оттенок, темнее на 30%
+    darker = '#' + ''.join(f'{int(int(color[i:i + 2], 16) * 0.7):02x}' for i in (1, 3, 5))
+
+    service.update({
+        'name': name,
+        'service_type': catalog.canonical(service_type, catalog.known_types(load_schema(), others)),
+        'provider': form.get('provider'),
+        'login_url': form.get('login_url'),
+        'preferred_oauth_method': preferred_oauth,
+        'credentials': credentials,
+        'credentials_list': credentials_list,
+        'subscription': {
+            'plan_name': form.get('plan_name'),
+            'cost_monthly': cost,
+            'currency': form.get('currency'),
+            'billing_cycle': form.get('billing_cycle'),
+            'next_payment_date': next_payment,
+            'auto_renewal': 'auto_renewal' in form,
+            'payment_method': form.get('payment_method'),
+            'notes': form.get('subscription_notes'),
+        },
+        'personal_cabinet': {
+            **cabinet,
+            'dashboard_url': form.get('dashboard_url'),
+            'account_email': encrypt_data(form.get('account_email')),
+        },
+        'features': catalog.normalize_features(form.get('features'), catalog.known_features(others)),
+        'status': form.get('status') or 'active',
+        'notes': form.get('notes'),
+        'updated_at': datetime.now().isoformat(),
+        'gradient_color': color,
+        'gradient_color1': color,
+        'gradient_color2': darker,
+        'gradient_css': f'linear-gradient(135deg, {color} 0%, {darker} 100%)',
+    })
+    return None
+
+
+def save_service_form(services, service, success_message):
+    """Validate, store and answer the editor. Nothing on disk changes unless the save succeeds."""
+    others = [s for s in services if s is not service]
+    error = apply_service_form(service, request.form, others)
+    old_icon = service.get('icon_filename')
+    new_icon = None
+    if not error:
+        upload = request.files.get('icon_filename')
+        if upload and upload.filename:
+            new_icon = f"{service['id']}_{uuid.uuid4().hex[:8]}_{secure_filename(upload.filename)}"
+            upload.save(os.path.join(app.config['UPLOAD_FOLDER'], new_icon))
+            service['icon_filename'] = new_icon
+        if not save_ai_services(services):
+            remove_upload(new_icon)
+            # save_ai_services explains the reason through flash()
+            error = pending_error(_('Не удалось сохранить изменения.'))
+
+    wants_json = request.accept_mimetypes.best == 'application/json'
+    if error:
+        if wants_json:
+            return jsonify({'success': False, 'error': error}), 400
+        flash(error, 'danger')
+        return redirect(request.path)
+    if new_icon:
+        remove_upload(old_icon)
+    flash(success_message, 'success')
+    target = url_for('index', highlight_id=service['id'])
+    return jsonify({'success': True, 'redirect': target}) if wants_json else redirect(target)
+
+
+def render_service_form(template, services, **context):
+    schema = load_schema()
+    known = catalog.known_features(services)
+    suggestions = {f.casefold(): f for f in catalog.FEATURE_SUGGESTIONS}
+    suggestions.update({f.casefold(): f for f in known})
+    return render_template(template, schema=schema, service_types=catalog.known_types(schema, services),
+                           feature_suggestions=sorted(suggestions.values(), key=str.casefold), **context)
+
+
 @app.route('/add', methods=['GET', 'POST'])
 @yubikey_auth.require_auth if yubikey_auth else lambda f: f
 def add_service():
+    services = load_ai_services()
     if request.method == 'POST':
-        services = load_ai_services()
-        
-        # Генерация уникального ID как целое число
-        if services:
-            new_service_id = max(s.get('id', 0) for s in services) + 1
-        else:
-            new_service_id = 1
-
-        if 'account_form_mode' in request.form or 'account_source[]' in request.form:
-            primary_credentials, credentials_list, preferred_oauth = collect_service_accounts(request.form)
-        else:
-            primary_credentials = {
-                "username": encrypt_data(request.form.get('username')),
-                "password": encrypt_data(request.form.get('password')),
-                "additional_info": encrypt_data(request.form.get('additional_info'))
-            }
-            credentials_list = collect_extra_credentials(request.form)
-            preferred_oauth = request.form.get('preferred_oauth_method')
-
-        new_service = {
-            "id": new_service_id,
-            "name": request.form.get('name'),
-            "service_type": request.form.get('service_type'),
-            "provider": request.form.get('provider'),
-            "login_url": request.form.get('login_url'),
-            "preferred_oauth_method": preferred_oauth,
-            "credentials": primary_credentials,
-            # Список дополнительных учетных данных (массив)
-            "credentials_list": credentials_list,
-            "subscription": {
-                "plan_name": request.form.get('plan_name'),
-                "cost_monthly": float(request.form.get('cost_monthly')) if request.form.get('cost_monthly') else 0.0,
-                "currency": request.form.get('currency'),
-                "billing_cycle": request.form.get('billing_cycle'),
-                "next_payment_date": request.form.get('next_payment_date'),
-                "auto_renewal": 'auto_renewal' in request.form,
-                "payment_method": request.form.get('payment_method'),
-                "notes": request.form.get('subscription_notes')
-            },
-            "personal_cabinet": {
-                "dashboard_url": request.form.get('dashboard_url'),
-                "account_email": encrypt_data(request.form.get('account_email'))
-            },
-            "features": [f.strip() for f in request.form.get('features', '').split(',') if f.strip()],
-            "status": request.form.get('status'),
-            "notes": request.form.get('notes'),
-            "created_at": datetime.now().isoformat(),
-            "updated_at": datetime.now().isoformat()
-        }
-
-        # Градиент
-        raw_color = (request.form.get('gradient_color') or '#667eea').strip()
-        if not re.fullmatch(r'#[0-9a-fA-F]{6}', raw_color):
-            raw_color = '#667eea'
-        new_service['gradient_color'] = raw_color
-        
-        # Автоматическая генерация градиента
-        base_rgb = [
-            int(new_service['gradient_color'][1:3], 16),
-            int(new_service['gradient_color'][3:5], 16),
-            int(new_service['gradient_color'][5:7], 16)
-        ]
-        
-        # Создаем более темный оттенок
-        darker_rgb = [
-            max(0, min(255, int(base_rgb[0] * 0.7))),
-            max(0, min(255, int(base_rgb[1] * 0.7))),
-            max(0, min(255, int(base_rgb[2] * 0.7)))
-        ]
-        
-        # Преобразуем в hex
-        gradient_color2 = '#{:02x}{:02x}{:02x}'.format(darker_rgb[0], darker_rgb[1], darker_rgb[2])
-        
-        new_service['gradient_color1'] = new_service['gradient_color']
-        new_service['gradient_color2'] = gradient_color2
-        new_service['gradient_css'] = f"linear-gradient(135deg, {new_service['gradient_color1']} 0%, {new_service['gradient_color2']} 100%)"
-
-        # Обработка иконки
-        if 'icon_filename' in request.files:
-            file = request.files['icon_filename']
-            if file and file.filename != '':
-                filename = secure_filename(file.filename)
-                # Добавляем ID к имени файла для уникальности
-                unique_filename = f"{new_service_id}_{filename}"
-                file.save(os.path.join(app.config['UPLOAD_FOLDER'], unique_filename))
-                new_service['icon_filename'] = unique_filename
-
-        services.append(new_service)
-        save_ai_services(services)
-        flash(_('AI-сервис успешно добавлен!'), 'success')
-        return redirect(url_for('index', highlight_id=new_service['id']))
-    
-    # Для GET запроса
-    # Загружаем схему для динамического формирования полей формы
-    try:
-        schema_path = 'ai_services_schema.json'
-        if getattr(sys, 'frozen', False):
-            schema_path = os.path.join(sys._MEIPASS, schema_path)
-        print(f"🔍 Попытка загрузки схемы: {schema_path}")
-        with open(schema_path, 'r', encoding='utf-8') as f:
-            schema = json.load(f)
-        print(f"✅ Схема загружена: {len(schema)} ключей")
-    except (FileNotFoundError, json.JSONDecodeError) as e:
-        print(f"⚠️ Ошибка загрузки схемы: {e}")
-        print(f"🔧 Создание схемы по умолчанию...")
-        try:
-            create_default_schema()
-            # Пробуем загрузить из текущей директории
-            with open('ai_services_schema.json', 'r', encoding='utf-8') as f:
-                schema = json.load(f)
-                print(f"✅ Схема по умолчанию загружена")
-        except Exception as e2:
-            print(f"❌ Ошибка создания схемы по умолчанию: {e2}")
-            # Используем схему по умолчанию в коде
-            schema = {
-                "service_types": [
-                    "AI Development Tool", 
-                    "AI Writing Assistant", 
-                    "AI Image Generator", 
-                    "AI Video Generator", 
-                    "Media Platform", 
-                    "Professional Network", 
-                    "Cloud Service", 
-                    "Productivity Tool"
-                ],
-                "supported_currencies": ["USD", "EUR", "RUB", "GBP"],
-                "billing_cycles": ["weekly", "monthly", "quarterly", "yearly"],
-                "status_options": ["active", "inactive", "trial", "expired", "cancelled"]
-            }
-            print(f"✅ Использована встроенная схема")
-    
-    return render_template('add_service.html', schema=schema, accounts=[])
+        service = {'id': max((s.get('id', 0) for s in services), default=0) + 1,
+                   'created_at': datetime.now().isoformat()}
+        services.append(service)
+        return save_service_form(services, service, _('AI-сервис успешно добавлен!'))
+    return render_service_form('add_service.html', services, accounts=[])
 
 @app.route('/delete/<service_id>', methods=['POST'])
 @yubikey_auth.require_auth if yubikey_auth else (lambda f: f)
 def delete_service(service_id):
     services = load_ai_services()
-    # Приводим service_id к int для корректного сравнения с данными
-    try:
-        service_id_int = int(service_id)
-    except ValueError:
-        flash('Неверный ID сервиса.', 'danger')
-        return redirect('/')
-    
-    service_to_delete = next((s for s in services if s['id'] == service_id_int), None)
-    
-    if service_to_delete:
-        # Удаление файла иконки, если он есть
-        if service_to_delete.get('icon_filename'):
-            try:
-                os.remove(os.path.join(app.config['UPLOAD_FOLDER'], service_to_delete['icon_filename']))
-            except OSError as e:
-                print(f"Ошибка при удалении иконки: {e}")
-                flash(f"Не удалось удалить файл иконки: {service_to_delete['icon_filename']}", 'warning')
-
-        services = [s for s in services if s['id'] != service_id_int]
-        save_ai_services(services)
-        flash('AI-сервис успешно удален.', 'success')
-    else:
-        flash('AI-сервис не найден.', 'danger')
-        
-    return redirect('/')
+    service = find_service(services, service_id)
+    if service is None:
+        flash(_('AI-сервис не найден.'), 'danger')
+    elif save_ai_services([s for s in services if s is not service]):
+        remove_upload(service.get('icon_filename'))
+        flash(_('AI-сервис успешно удален.'), 'success')
+    return redirect(url_for('index'))
 
 
 @app.route('/clear/<service_id>', methods=['POST'])
@@ -1690,236 +1521,97 @@ def delete_service(service_id):
 def clear_service(service_id):
     """Remove the stored details while keeping the service card itself."""
     services = load_ai_services()
-    try:
-        service_id_int = int(service_id)
-    except ValueError:
-        flash(_('Неверный ID сервиса.'), 'danger')
-        return redirect(url_for('index'))
-    service = next((item for item in services if item.get('id') == service_id_int), None)
-    if not service:
+    service = find_service(services, service_id)
+    if service is None:
         flash(_('AI-сервис не найден.'), 'danger')
         return redirect(url_for('index'))
-    for field in ('credentials', 'credentials_list', 'subscription', 'features', 'login_url', 'notes', 'documentation_url', 'preferred_oauth_method'):
+    for field in ('credentials', 'credentials_list', 'subscription', 'personal_cabinet', 'features', 'login_url',
+                  'notes', 'documentation_url', 'preferred_oauth_method'):
         service.pop(field, None)
-    save_ai_services(services)
-    flash(_('Данные сервера очищены. Карточка сервиса сохранена.'), 'success')
-    log_security_event('clear_service', f'Очищены данные сервиса {service_id_int}')
-    return redirect(url_for('index'))
+    if save_ai_services(services):
+        flash(_('Данные сервера очищены. Карточка сервиса сохранена.'), 'success')
+        log_security_event('clear_service', f"Очищены данные сервиса {service['id']}")
+    return redirect(url_for('index', highlight_id=service['id']))
 
 
 @app.route('/delete-all-services', methods=['POST'])
 @yubikey_auth.require_auth if yubikey_auth else (lambda f: f)
 def delete_all_services():
     """Удаляет все AI-сервисы с подтверждением"""
-    try:
-        services = load_ai_services()
-
-        if not services:
-            flash('Нет сервисов для удаления.', 'info')
-            return redirect(url_for('index'))
-
-        # Удаляем все иконки
+    services = load_ai_services()
+    if not services:
+        flash(_('Нет сервисов для удаления.'), 'info')
+    elif save_ai_services([]):
         for service in services:
-            if service.get('icon_filename'):
-                try:
-                    os.remove(os.path.join(app.config['UPLOAD_FOLDER'], service['icon_filename']))
-                except OSError as e:
-                    print(f"Ошибка при удалении иконки {service['icon_filename']}: {e}")
-
-        # Очищаем список сервисов
-        save_ai_services([])
-
-        flash(f'Все {len(services)} AI-сервисов успешно удалены.', 'success')
-
-        # Логируем событие
+            remove_upload(service.get('icon_filename'))
+        flash(_('Все AI-сервисы удалены: %(value1)s.', value1=len(services)), 'success')
         log_security_event('delete_all_services', f'Удалено {len(services)} сервисов')
-
-    except Exception as e:
-        print(f"Ошибка при удалении всех сервисов: {e}")
-        flash('Произошла ошибка при удалении сервисов.', 'danger')
-
     return redirect(url_for('index'))
-
 
 
 @app.route('/edit/<service_id>', methods=['GET', 'POST'])
 @yubikey_auth.require_auth if yubikey_auth else (lambda f: f)
 def edit_service(service_id):
     services = load_ai_services()
-    
-    # Приводим service_id к int для корректного сравнения с данными
-    try:
-        service_id_int = int(service_id)
-    except ValueError:
-        flash('Неверный ID сервиса.', 'danger')
-        return redirect('/')
-    
-    service = next((s for s in services if s['id'] == service_id_int), None)
-    
+    service = find_service(services, service_id)
     if service is None:
-        flash('AI-сервис не найден.', 'danger')
-        return redirect('/')
-
-    # Дешифруем чувствительные данные для отображения в форме
-    decrypted_service = copy.deepcopy(service)
-    # Гарантируем наличие вложенных структур для старых записей
-    if 'credentials' not in decrypted_service or not isinstance(decrypted_service.get('credentials'), dict):
-        decrypted_service['credentials'] = {}
-    if 'personal_cabinet' not in decrypted_service or not isinstance(decrypted_service.get('personal_cabinet'), dict):
-        decrypted_service['personal_cabinet'] = {}
-    if 'subscription' not in decrypted_service or not isinstance(decrypted_service.get('subscription'), dict):
-        decrypted_service['subscription'] = {}
-    if 'features' not in decrypted_service or not isinstance(decrypted_service.get('features'), list):
-        decrypted_service['features'] = []
-    if 'gradient_color' not in decrypted_service or not decrypted_service.get('gradient_color'):
-        decrypted_service['gradient_color'] = '#667eea'
-    # Заполняем безопасные значения по умолчанию для полей, используемых шаблоном
-    decrypted_service['subscription'].setdefault('plan_name', '')
-    decrypted_service['subscription'].setdefault('cost_monthly', 0.0)
-    decrypted_service['subscription'].setdefault('currency', 'USD')
-    decrypted_service['subscription'].setdefault('billing_cycle', 'monthly')
-    decrypted_service['subscription'].setdefault('next_payment_date', '')
-    decrypted_service['subscription'].setdefault('auto_renewal', False)
-    decrypted_service['subscription'].setdefault('payment_method', '')
-    decrypted_service['subscription'].setdefault('notes', '')
-    decrypted_service['personal_cabinet'].setdefault('dashboard_url', '')
-    
-    decrypted_service['credentials']['username'] = decrypt_data(service.get('credentials', {}).get('username'))
-    decrypted_service['credentials']['additional_info'] = decrypt_data(service.get('credentials', {}).get('additional_info'))
-    decrypted_service['personal_cabinet']['account_email'] = decrypt_data(service.get('personal_cabinet', {}).get('account_email'))
-    
+        if request.method == 'POST' and request.accept_mimetypes.best == 'application/json':
+            return jsonify({'success': False, 'error': pending_error(_('AI-сервис не найден.'))}), 404
+        flash(_('AI-сервис не найден.'), 'danger')
+        return redirect(url_for('index'))
     if request.method == 'POST':
-        # Обновляем данные из формы
-        service['name'] = request.form.get('name')
-        service['service_type'] = request.form.get('service_type')
-        service['provider'] = request.form.get('provider')
-        service['login_url'] = request.form.get('login_url')
-        # Обновление учетных данных
-        if 'account_form_mode' in request.form or 'account_source[]' in request.form:
-            primary_credentials, credentials_list, preferred_oauth = collect_service_accounts(request.form, service)
-            service['credentials'] = primary_credentials
-            service['credentials_list'] = credentials_list
-            service['preferred_oauth_method'] = preferred_oauth
-        else:
-            service['preferred_oauth_method'] = request.form.get('preferred_oauth_method')
-            if 'credentials' not in service or not isinstance(service.get('credentials'), dict):
-                service['credentials'] = {}
-            service['credentials']['username'] = encrypt_data(request.form.get('username'))
-            if request.form.get('password'): # Обновляем пароль, только если он был введен
-                service['credentials']['password'] = encrypt_data(request.form.get('password'))
-            service['credentials']['additional_info'] = encrypt_data(request.form.get('additional_info'))
-            service['credentials_list'] = collect_extra_credentials(request.form, service.get('credentials_list', []))
+        return save_service_form(services, service, _('AI-сервис успешно обновлен!'))
 
-        # Обновление подписки
-        service['subscription'] = {
-            "plan_name": request.form.get('plan_name'),
-            "cost_monthly": float(request.form.get('cost_monthly')) if request.form.get('cost_monthly') else 0.0,
-            "currency": request.form.get('currency'),
-            "billing_cycle": request.form.get('billing_cycle'),
-            "next_payment_date": request.form.get('next_payment_date'),
-            "auto_renewal": 'auto_renewal' in request.form,
-            "payment_method": request.form.get('payment_method'),
-            "notes": request.form.get('subscription_notes')
-        }
-        
-        # Обновление личного кабинета
-        if 'personal_cabinet' not in service or not isinstance(service.get('personal_cabinet'), dict):
-            service['personal_cabinet'] = {}
-        service['personal_cabinet']['dashboard_url'] = request.form.get('dashboard_url')
-        service['personal_cabinet']['account_email'] = encrypt_data(request.form.get('account_email'))
-        
-        service['features'] = [f.strip() for f in request.form.get('features', '').split(',') if f.strip()]
-        service['status'] = request.form.get('status')
-        service['notes'] = request.form.get('notes')
-        service['updated_at'] = datetime.now().isoformat()
-        
-        # Градиент
-        raw_color = (request.form.get('gradient_color') or '#667eea').strip()
-        if not re.fullmatch(r'#[0-9a-fA-F]{6}', raw_color):
-            raw_color = '#667eea'
-        service['gradient_color'] = raw_color
-        
-        # Автоматическая генерация градиента
-        base_rgb = [
-            int(service['gradient_color'][1:3], 16),
-            int(service['gradient_color'][3:5], 16),
-            int(service['gradient_color'][5:7], 16)
-        ]
-        
-        # Создаем более темный оттенок
-        darker_rgb = [
-            max(0, min(255, int(base_rgb[0] * 0.7))),
-            max(0, min(255, int(base_rgb[1] * 0.7))),
-            max(0, min(255, int(base_rgb[2] * 0.7)))
-        ]
-        
-        # Преобразуем в hex
-        gradient_color2 = '#{:02x}{:02x}{:02x}'.format(darker_rgb[0], darker_rgb[1], darker_rgb[2])
-        
-        service['gradient_color1'] = service['gradient_color']
-        service['gradient_color2'] = gradient_color2
-        service['gradient_css'] = f"linear-gradient(135deg, {service['gradient_color1']} 0%, {service['gradient_color2']} 100%)"
-        
-        # Обработка иконки
-        if 'icon_filename' in request.files:
-            file = request.files['icon_filename']
-            if file and file.filename != '':
-                # Удаляем старую иконку
-                if service.get('icon_filename'):
-                    try:
-                        os.remove(os.path.join(app.config['UPLOAD_FOLDER'], service['icon_filename']))
-                    except OSError:
-                        pass # Игнорируем, если файла нет
-                
-                filename = secure_filename(file.filename)
-                unique_filename = f"{service['id']}_{filename}"
-                file.save(os.path.join(app.config['UPLOAD_FOLDER'], unique_filename))
-                service['icon_filename'] = unique_filename
+    view = copy.deepcopy(service)
+    for field in ('subscription', 'personal_cabinet'):
+        if not isinstance(view.get(field), dict):
+            view[field] = {}
+    view['features'] = catalog.feature_list(view)
+    view['personal_cabinet']['account_email'] = decrypt_data(view['personal_cabinet'].get('account_email'))
+    return render_service_form('edit_service.html', services, service=view, accounts=get_service_accounts(service))
 
-        save_ai_services(services)
-        flash(_('AI-сервис успешно обновлен!'), 'success')
-        return redirect(url_for('index', highlight_id=service['id']))
 
-    # Для GET запроса
-    # Загружаем схему для динамического формирования полей формы
-    try:
-        schema_path = 'ai_services_schema.json'
-        if getattr(sys, 'frozen', False):
-             schema_path = os.path.join(sys._MEIPASS, schema_path)
-        print(f"🔍 Попытка загрузки схемы: {schema_path}")
-        with open(schema_path, 'r', encoding='utf-8') as f:
-            schema = json.load(f)
-        print(f"✅ Схема загружена: {len(schema)} ключей")
-    except (FileNotFoundError, json.JSONDecodeError) as e:
-        print(f"⚠️ Ошибка загрузки схемы: {e}")
-        print(f"🔧 Создание схемы по умолчанию...")
-        try:
-            create_default_schema()
-            # Пробуем загрузить из текущей директории
-            with open('ai_services_schema.json', 'r', encoding='utf-8') as f:
-                schema = json.load(f)
-                print(f"✅ Схема по умолчанию загружена")
-        except Exception as e2:
-            print(f"❌ Ошибка создания схемы по умолчанию: {e2}")
-            # Используем схему по умолчанию в коде
-            schema = {
-                "service_types": [
-                    "AI Development Tool", 
-                    "AI Writing Assistant", 
-                    "AI Image Generator", 
-                    "AI Video Generator", 
-                    "Media Platform", 
-                    "Professional Network", 
-                    "Cloud Service", 
-                    "Productivity Tool"
-                ],
-                "supported_currencies": ["USD", "EUR", "RUB", "GBP"],
-                "billing_cycles": ["weekly", "monthly", "quarterly", "yearly"],
-                "status_options": ["active", "inactive", "trial", "expired", "cancelled"]
-            }
-            print(f"✅ Использована встроенная схема")
-    
-    return render_template('edit_service.html', service=decrypted_service, schema=schema, accounts=get_service_accounts(service))
+@app.route('/service/<service_id>/quick', methods=['POST'])
+@yubikey_auth.require_auth if yubikey_auth else (lambda f: f)
+def quick_update(service_id):
+    """Change the status or the next payment date directly on the card."""
+    services = load_ai_services()
+    service = find_service(services, service_id)
+    if service is None:
+        return jsonify({'success': False, 'error': pending_error(_('AI-сервис не найден.'))}), 404
+    payload = request.get_json(silent=True) or {}
+    if 'status' in payload:
+        if payload['status'] not in catalog.STATUS_LABELS:
+            return jsonify({'success': False, 'error': _('Неизвестный статус.')}), 400
+        service['status'] = payload['status']
+    elif 'next_payment_date' in payload:
+        value = payload['next_payment_date']
+        if value and not catalog.parse_date(value):
+            return jsonify({'success': False, 'error': _('Проверьте дату следующего платежа.')}), 400
+        if not isinstance(service.get('subscription'), dict):
+            service['subscription'] = {}
+        service['subscription']['next_payment_date'] = value or ''
+    else:
+        return jsonify({'success': False, 'error': _('Нет изменений для сохранения.')}), 400
+    service['updated_at'] = datetime.now().isoformat()
+    if not save_ai_services(services):
+        error = pending_error(_('Не удалось сохранить изменения.'))
+        return jsonify({'success': False, 'error': error}), 500
+    return jsonify({'success': True, 'payment_state': catalog.payment_state(service),
+                    'updated_at': service['updated_at']})
+
+
+@app.route('/service/<service_id>/secret', methods=['POST'])
+@yubikey_auth.require_auth if yubikey_auth else (lambda f: f)
+def reveal_secret(service_id):
+    """Return one password or login note on demand, so the list page never contains them."""
+    payload = request.get_json(silent=True) or {}
+    service = find_service(load_ai_services(), service_id)
+    accounts = get_service_accounts(service)
+    index, field = payload.get('account'), payload.get('field')
+    if type(index) is not int or not 0 <= index < len(accounts) or field not in ('password', 'additional_info'):
+        return jsonify({'success': False, 'error': _('Данные не найдены. Обновите страницу.')}), 404
+    return jsonify({'success': True, 'value': accounts[index][field]})
 
 @app.route('/service/<service_id>/receipts/add', methods=['POST'])
 def add_receipt(service_id):
@@ -2674,37 +2366,6 @@ def _start_flask_server():
         import traceback
         traceback.print_exc()
 
-def create_default_schema():
-    """
-    Создает базовую схему данных, если она отсутствует
-    """
-    default_schema = {
-        "service_types": [
-            "AI Development Tool", 
-            "AI Writing Assistant", 
-            "AI Image Generator", 
-            "AI Video Generator", 
-            "Media Platform", 
-            "Professional Network", 
-            "Cloud Service", 
-            "Productivity Tool"
-        ],
-        "supported_currencies": ["USD", "EUR", "RUB", "GBP"],
-        "billing_cycles": ["weekly", "monthly", "quarterly", "yearly"],
-        "status_options": ["active", "inactive", "trial", "expired", "cancelled"]
-    }
-    
-    try:
-        with open('ai_services_schema.json', 'w', encoding='utf-8') as f:
-            json.dump(default_schema, f, indent=2, ensure_ascii=False)
-        print("✅ Создана базовая схема данных")
-    except Exception as e:
-        print(f"❌ Ошибка создания схемы данных: {e}")
-
-# Вызываем создание схемы при старте приложения
-if not is_frozen and not Path('ai_services_schema.json').exists():
-    create_default_schema()
-
 # Добавляем фильтры и тесты для Jinja2
 def regex_replace(s, find, replace):
     """A non-optimal implementation of a regex replace."""
@@ -2863,80 +2524,29 @@ def yubikey_remove_key(key_index):
 def yubikey_instructions():
     return render_template('yubikey_instructions.html')
 
-# Конфигурация PIN разработчика: env -> config.json -> '1234'
-def get_developer_pin() -> str:
-    try:
-        env_pin = os.getenv('DEV_PIN') or os.getenv('DEVELOPER_PIN')
-        if env_pin and str(env_pin).strip():
-            return str(env_pin).strip()
-        cfg_pin = (app.config.get('security', {}) or {}).get('dev_pin') if isinstance(app.config.get('security'), dict) else None
-        if cfg_pin and str(cfg_pin).strip():
-            return str(cfg_pin).strip()
-    except Exception:
-        pass
-    return '1234'
-
-@app.route('/dev_login', methods=['POST'])
-def dev_login():
-    """Скрытый вход для разработчика по PIN (двойной клик по имени разработчика).
-    При корректном PIN устанавливает yubikey_authenticated=True в сессии.
-    Источник PIN: ENV (DEV_PIN/DEVELOPER_PIN) -> config.json (security.dev_pin) -> '1234'
-    """
-    try:
-        payload = request.get_json(silent=True) or {}
-        pin = payload.get('pin') or request.form.get('pin')
-        expected = get_developer_pin()
-        if str(pin).strip() == expected:
-            session['yubikey_authenticated'] = True
-            try:
-                log_security_event("DEV_LOGIN", "Developer PIN accepted", request.remote_addr)
-            except Exception:
-                pass
-            return jsonify({'success': True})
-        else:
-            try:
-                log_security_event("DEV_LOGIN_FAIL", "Invalid developer PIN", request.remote_addr)
-            except Exception:
-                pass
-            return jsonify({'success': False}), 401
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
-
 @app.route('/secret/login', methods=['POST'])
 def secret_login():
-    try:
-        if not yubikey_auth:
-            return jsonify({'success': False, 'message': 'YubiKey модуль не доступен'}), 400
-        if yubikey_auth.is_secret_login_blocked():
-            remaining = yubikey_auth.get_secret_login_block_remaining()
-            return jsonify({'success': False, 'message': f'Блокировка {remaining} сек', 'blocked': True, 'remaining_seconds': remaining}), 429
-        pin = request.form.get('pin', '').strip()
-        if not pin:
-            return jsonify({'success': False, 'message': 'Введите PIN'}), 400
-        success, message = yubikey_auth.secret_authenticate(pin)
-        if success:
-            session['yubikey_authenticated'] = True
-        status = 200 if success else 400
-        return jsonify({'success': success, 'message': message}), status
-    except Exception as e:
-        return jsonify({'success': False, 'message': f'Ошибка: {e}'}), 500
+    if not yubikey_auth:
+        return jsonify({'success': False, 'message': _('YubiKey модуль не доступен')}), 400
+    remaining = yubikey_auth.get_secret_login_block_remaining()
+    if remaining:
+        return jsonify({'success': False, 'blocked': True, 'remaining_seconds': remaining,
+                        'message': _('Слишком много попыток. Временная блокировка.')}), 429
+    success, message = yubikey_auth.secret_authenticate(request.form.get('pin', '').strip())
+    log_security_event('PIN_LOGIN' if success else 'PIN_LOGIN_FAIL', 'Secret PIN', request.remote_addr)
+    return jsonify({'success': success, 'message': _(message)}), 200 if success else 400
 
 @app.route('/secret/change_pin', methods=['POST'])
 def change_secret_pin():
-    try:
-        if not yubikey_auth:
-            return jsonify({'success': False, 'message': 'YubiKey модуль не доступен'}), 400
-        old_pin = request.form.get('old_pin', '').strip()
-        new1 = request.form.get('new_pin1', '').strip()
-        new2 = request.form.get('new_pin2', '').strip()
-        if new1 != new2:
-            return jsonify({'success': False, 'message': 'Новые PIN-коды не совпадают'})
-        if not new1 or len(new1) < 4:
-            return jsonify({'success': False, 'message': 'PIN >= 4 символов'})
-        success, message = yubikey_auth.change_secret_pin(old_pin, new1)
-        return jsonify({'success': success, 'message': message})
-    except Exception as e:
-        return jsonify({'success': False, 'message': f'Ошибка: {e}'}), 500
+    if not yubikey_auth:
+        return jsonify({'success': False, 'message': _('YubiKey модуль не доступен')}), 400
+    if yubikey_auth.enabled and not yubikey_auth.is_authenticated():
+        return jsonify({'success': False, 'message': _('Сначала войдите в приложение, затем меняйте PIN.')}), 401
+    new_pin = request.form.get('new_pin1', '').strip()
+    if new_pin != request.form.get('new_pin2', '').strip():
+        return jsonify({'success': False, 'message': _('Новые PIN-коды не совпадают')})
+    success, message = yubikey_auth.change_secret_pin(request.form.get('old_pin', '').strip(), new_pin)
+    return jsonify({'success': success, 'message': _(message)})
 
 if __name__ == "__main__":
     try:

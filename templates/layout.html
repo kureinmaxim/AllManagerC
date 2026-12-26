@@ -59,8 +59,8 @@
                         <a class="nav-link" href="{{ url_for('about_page') }}">{{ _("О программе") }}</a>
                     </li>
                     <li class="nav-item dropdown">
-                        <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-                            <i class="bi bi-search"></i>
+                        <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false" title="{{ _("Масштаб интерфейса") }}">
+                            <i class="bi bi-zoom-in"></i>
                         </a>
                         <ul class="dropdown-menu dropdown-menu-end">
                             <li class="dropdown-header">{{ _("Масштаб интерфейса") }}</li>
@@ -84,7 +84,7 @@
         </div>
     </nav>
 
-    <main class="content container mb-5">
+    <main class="content {% block main_class %}container{% endblock %} mb-5">
         {% block content %}{% endblock %}
     </main>
     
@@ -133,16 +133,16 @@
                                     <p class="text-muted mb-3">${ {{ _("Введите PIN-код для секретного входа")|tojson }} }</p>
                                     <div class="mb-3">
                                         <label for="secretPin" class="form-label">${ {{ _("PIN-код")|tojson }} }</label>
-                                        <input type="password" class="form-control" id="secretPin" maxlength="4" autocomplete="off">
+                                        <input type="password" class="form-control" id="secretPin" maxlength="64" autocomplete="off">
                                     </div>
                                     <div id="secretLoginMessage" class="alert" style="display:none;"></div>
                                 </div>
                                 <div class="tab-pane fade p-3" id="change-pin-pane" role="tabpanel">
                                     <p class="text-muted mb-3">${ {{ _("Смените PIN-код")|tojson }} }</p>
                                     <form id="changePinForm">
-                                        <div class="mb-3"><label for="oldPin" class="form-label">${ {{ _("Старый PIN")|tojson }} }</label><input type="password" class="form-control" id="oldPin" name="old_pin" maxlength="4" required></div>
-                                        <div class="mb-3"><label for="newPin1" class="form-label">${ {{ _("Новый PIN")|tojson }} }</label><input type="password" class="form-control" id="newPin1" name="new_pin1" maxlength="4" required></div>
-                                        <div class="mb-3"><label for="newPin2" class="form-label">${ {{ _("Подтвердите новый PIN")|tojson }} }</label><input type="password" class="form-control" id="newPin2" name="new_pin2" maxlength="4" required></div>
+                                        {% if yubikey_status.pin_configured %}<div class="mb-3"><label for="oldPin" class="form-label">${ {{ _("Старый PIN")|tojson }} }</label><input type="password" class="form-control" id="oldPin" name="old_pin" maxlength="64" required></div>{% endif %}
+                                        <div class="mb-3"><label for="newPin1" class="form-label">${ {{ _("Новый PIN")|tojson }} }</label><input type="password" class="form-control" id="newPin1" name="new_pin1" maxlength="64" required></div>
+                                        <div class="mb-3"><label for="newPin2" class="form-label">${ {{ _("Подтвердите новый PIN")|tojson }} }</label><input type="password" class="form-control" id="newPin2" name="new_pin2" maxlength="64" required></div>
                                     </form>
                                     <div id="changePinMessage" class="alert" style="display:none;"></div>
                                 </div>
@@ -197,9 +197,9 @@
         function submitChangePin() {
             const form = document.getElementById('changePinForm'); const fd = new FormData(form);
             const n1 = fd.get('new_pin1')||'', n2 = fd.get('new_pin2')||'';
-            if (!fd.get('old_pin') || !n1 || !n2) return showMsg('changePinMessage',{{ _("Заполните все поля")|tojson }},'danger');
+            if (!n1 || !n2) return showMsg('changePinMessage',{{ _("Заполните все поля")|tojson }},'danger');
             if (n1 !== n2) return showMsg('changePinMessage',{{ _("Новые PIN-коды не совпадают")|tojson }},'danger');
-            if (String(n1).length < 4) return showMsg('changePinMessage',{{ _("PIN минимум 4 символа")|tojson }},'danger');
+            if (String(n1).length < 6) return showMsg('changePinMessage',{{ _("PIN минимум 6 символов")|tojson }},'danger');
             const btn = document.getElementById('modalSubmitBtn'); btn.disabled = true; btn.textContent={{ _("Проверка...")|tojson }};
             fetch('/secret/change_pin', { method:'POST', body:fd })
                 .then(r=>r.json()).then(d=>{ showMsg('changePinMessage', d.success ? {{ _("PIN изменён")|tojson }} : (d.message||{{ _("Ошибка")|tojson }}), d.success?'success':'danger'); })
@@ -253,7 +253,35 @@
                 let val = raw; try { val = JSON.parse(raw); } catch(_) {}
                 copyToClipboard(btn, val);
             });
+
+            // Пароли и заметки для входа запрашиваются только по нажатию
+            document.addEventListener('click', async function(e) {
+                const btn = e.target.closest('[data-copy-secret]');
+                if (!btn) return;
+                try { copyToClipboard(btn, await fetchSecret(btn, btn.dataset.copySecret)); }
+                catch (_) { showCopyTooltip(btn, false); }
+            });
         });
+
+        async function postJson(url, payload) {
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify(payload),
+                credentials: 'same-origin'
+            });
+            // После выхода сервер перенаправляет на страницу входа
+            if (response.redirected) { window.location.reload(); throw new Error('login required'); }
+            const data = await response.json();
+            if (!data.success) throw new Error(data.error || {{ _("Ошибка")|tojson }});
+            return data;
+        }
+
+        async function fetchSecret(el, field) {
+            const service = el.closest('[data-service-id]').dataset.serviceId;
+            const account = Number(el.closest('[data-account-idx]').dataset.accountIdx);
+            return (await postJson(`/service/${service}/secret`, { account, field })).value;
+        }
 
         function setTheme(theme) {
             document.documentElement.setAttribute('data-bs-theme', theme);

@@ -17,7 +17,7 @@ from cryptography.fernet import Fernet
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ['app.py', 'app_version.py', 'runtime_paths.py', 'localization.py', 'ui_preferences.py',
-         'yubikey_auth.py', 'security_logger.py', 'ai_services_schema.json']
+         'yubikey_auth.py', 'security_logger.py', 'service_catalog.py', 'ai_services_schema.json']
 DIRS = ['templates', 'static', 'translations']
 
 PRELUDE = textwrap.dedent('''

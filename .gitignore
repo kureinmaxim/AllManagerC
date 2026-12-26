@@ -188,6 +188,7 @@ data/temp_*
 
 # Локальные конфигурации
 config.local.json
+yubikey_config.json
 yubikey_config.local.json
 
 # Данные приложения (зашифрованные)

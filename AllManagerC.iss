@@ -1,5 +1,5 @@
 #define MyAppName "AllManagerC"
-#define MyAppVersion "6.2.0"
+#define MyAppVersion "6.2.1"
 #ifndef BuildDir
 #define BuildDir "dist\\AllManagerC"
 #endif

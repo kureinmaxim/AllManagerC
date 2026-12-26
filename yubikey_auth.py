@@ -272,6 +272,18 @@ class YubiKeyAuth:
     def has_secret_pin(self) -> bool:
         return self._secret_pin()[0] is not None
 
+    def secret_pin_length(self) -> int:
+        """PIN length for the sign-in hint; 0 when there is no PIN or an older hash has no length."""
+        source, value = self._secret_pin()
+        if source is None:
+            return 0
+        if source != 'hash':
+            return len(value)
+        try:
+            return max(0, int(self._load_app_config()['security']['secret_pin'].get('pin_length') or 0))
+        except (KeyError, TypeError, ValueError):
+            return 0
+
     def _pin_matches(self, pin: str) -> bool:
         source, value = self._secret_pin()
         if source is None or not pin:
@@ -286,6 +298,7 @@ class YubiKeyAuth:
         security.pop('dev_pin', None)
         security['secret_pin'] = {
             'pin_hash': generate_password_hash(pin, method='pbkdf2:sha256'),
+            'pin_length': len(pin),
             'updated_at': datetime.now().isoformat()
         }
         cfg['security'] = security

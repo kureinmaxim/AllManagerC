@@ -133,7 +133,8 @@
                                     <p class="text-muted mb-3">${ {{ _("Введите PIN-код для секретного входа")|tojson }} }</p>
                                     <div class="mb-3">
                                         <label for="secretPin" class="form-label">${ {{ _("PIN-код")|tojson }} }</label>
-                                        <input type="password" class="form-control" id="secretPin" maxlength="64" autocomplete="off">
+                                        <input type="password" class="form-control" id="secretPin" maxlength="64" autocomplete="off"{% if yubikey_status.pin_length %} aria-describedby="secretPinHint"{% endif %}>
+                                        {% if yubikey_status.pin_length %}<div class="form-text" id="secretPinHint">${ {{ _("Символов в PIN: %(count)s", count=yubikey_status.pin_length)|tojson }} } · ${ {{ _("введено:")|tojson }} } <strong id="secretPinCount">0</strong></div>{% endif %}
                                     </div>
                                     <div id="secretLoginMessage" class="alert" style="display:none;"></div>
                                 </div>
@@ -167,6 +168,14 @@
 
             // Enter для отправки PIN
             const pinInput = document.getElementById('secretPin');
+            const pinCount = document.getElementById('secretPinCount');
+            if (pinInput && pinCount) {
+                pinInput.addEventListener('input', () => {
+                    const length = pinInput.value.trim().length;
+                    pinCount.textContent = length;
+                    pinCount.classList.toggle('text-success', length === {{ yubikey_status.pin_length or 0 }});
+                });
+            }
             if (pinInput) {
                 pinInput.addEventListener('keydown', function(e) {
                     if (e.key === 'Enter') { e.preventDefault(); submitSecretLogin(); }

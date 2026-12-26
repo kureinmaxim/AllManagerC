@@ -700,5 +700,7 @@
   "Защита входа включена": "Sign-in protection is on",
   "Защита входа отключена": "Sign-in protection is off",
   "Настроено ключей: %(count)s": "Keys set up: %(count)s",
-  "Назад к настройкам": "Back to settings"
+  "Назад к настройкам": "Back to settings",
+  "Символов в PIN: %(count)s": "PIN length: %(count)s",
+  "введено:": "entered:"
 }

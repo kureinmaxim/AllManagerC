@@ -527,6 +527,23 @@ class UnificationTests(unittest.TestCase):
         self.assertFalse(fresh.post('/secret/login', data={'pin': '4321'}).get_json()['success'])
         self.assertTrue(fresh.post('/secret/login', data={'pin': '987654'}).get_json()['success'])
 
+    def test_sign_in_form_shows_the_pin_length_only(self):
+        auth = self.m.yubikey_auth
+        self.client.get('/language/ru')
+        page = lambda: self.client.get('/help').get_data(as_text=True)
+        self.set_security({})
+        self.assertNotIn('secretPinHint', page())
+        self.set_security({'secret_pin': {'current_pin': '80417526'}})
+        self.assertEqual(auth.secret_pin_length(), 8)
+        self.assertIn('id="secretPinHint"', page())
+        self.assertNotIn('80417526', page())
+        auth._store_secret_pin('9152637')
+        self.assertEqual(auth.secret_pin_length(), 7)
+        self.set_security({'secret_pin': {'pin_hash': 'old-profile'}})
+        self.assertEqual(auth.secret_pin_length(), 0)
+        with patch.dict(os.environ, {'DEV_PIN': '804175'}):
+            self.assertEqual(auth.secret_pin_length(), 6)
+
     def test_pin_cannot_be_guessed_through_the_change_form(self):
         self.protect()
         self.set_security({'secret_pin': {'current_pin': '4321'}})

@@ -382,7 +382,8 @@ def inject_yubikey_status():
             'enabled': yubikey_auth.enabled if yubikey_auth else False,
             'authenticated': yubikey_auth.is_authenticated() if yubikey_auth else False,
             'keys_count': len(yubikey_auth.get_keys()) if yubikey_auth else 0,
-            'pin_configured': yubikey_auth.has_secret_pin() if yubikey_auth else False
+            'pin_configured': yubikey_auth.has_secret_pin() if yubikey_auth else False,
+            'pin_length': yubikey_auth.secret_pin_length() if yubikey_auth else 0
         }
         return {'yubikey_status': yubikey_status}
     except Exception as e:
